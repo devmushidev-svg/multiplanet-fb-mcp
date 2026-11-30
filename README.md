@@ -18,6 +18,7 @@ Dos páginas: `tocoa` (por defecto) y `floristeria`. Las herramientas de publica
 | `programar_post` / `publicar_ahora` | Post con texto, fotos de la bandeja o un link |
 | `listar_programados` / `reprogramar` / `publicar_programado_ya` / `borrar_post` | Administrar la cola |
 | `posts_recientes` / `info_pagina` | Consultas |
+| `reels_recientes` / `estadisticas_reel` / `resumen_reels` | Estadísticas de Reels (solo lectura): reproducciones, alcance, tiempo visto, retención, reacciones, comentarios+compartidos y seguidores ganados. `resumen_reels` compara los últimos y ordena por fecha, reproducciones, alcance o tiempo visto |
 
 Páginas web del servidor: `/subir/<MCP_SECRET>` (subir fotos y videos a la bandeja), `/privacidad`
 (la exige Meta para el modo Live) y `/salud`.
@@ -59,8 +60,8 @@ Abrí los puertos 80 y 443 y ponele una etiqueta DNS a la IP pública. También 
 ## Token de Meta
 
 1. App en developers.facebook.com con el caso de uso **"Administrar todos los aspectos de tu página"**
-   y los permisos `pages_show_list`, `pages_read_engagement`, `pages_manage_posts` y
-   `business_management` (necesario si la página pertenece a un portfolio comercial).
+   y los permisos `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `read_insights`
+   (estadísticas de Reels) y `business_management` (necesario si la página pertenece a un portfolio comercial).
 2. URL de privacidad: `https://TU_DOMINIO/privacidad`. **Pasar la app a Live**: en modo
    desarrollo los posts solo los ven quienes tienen rol en la app.
 3. `python obtener_token.py` convierte el token corto del Graph API Explorer en un token de

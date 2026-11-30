@@ -7,7 +7,7 @@ Uso (solo necesita Python, sin librerías extra):
 Te pide:
   - App ID y App Secret (developers.facebook.com → tu app → Configuración → Básica)
   - El token de usuario corto que generaste en el Graph API Explorer con los permisos
-    pages_show_list, pages_read_engagement, pages_manage_posts
+    pages_show_list, pages_read_engagement, pages_manage_posts, read_insights
 """
 
 import getpass
@@ -54,6 +54,8 @@ def main() -> None:
     print(f"  Permisos: {', '.join(info.get('scopes', []))}")
     if "pages_manage_posts" not in info.get("scopes", []):
         print("  ⚠ Falta pages_manage_posts: no vas a poder publicar. Regenerá el token corto con ese permiso.")
+    if "read_insights" not in info.get("scopes", []):
+        print("  ⚠ Falta read_insights: no vas a poder ver estadísticas de Reels.")
 
     print("\nCopiá esto en tu archivo .env del servidor:\n")
     print(f"FB_PAGE_ID={pagina['id']}")

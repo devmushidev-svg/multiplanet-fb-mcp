@@ -117,7 +117,8 @@ mcp = FastMCP(
         "programar_post_con_imagenes o verificar_imagenes_chat y pasá el archivo adjunto mismo en "
         "'imagenes'. Para un video adjunto en el chat usá publicar_video_chat (o verificar_video_chat) "
         "y para un video de la bandeja publicar_video; un post de video lleva un solo video y no se "
-        "mezcla con fotos. Nunca escribas rutas /mnt/data ni sandbox:. Las fechas se interpretan en hora "
+        "mezcla con fotos. Para estadísticas de Reels usá reels_recientes, estadisticas_reel y "
+        "resumen_reels (solo lectura). Nunca escribas rutas /mnt/data ni sandbox:. Las fechas se interpretan en hora "
         "de Honduras si no traen zona horaria. Meta solo permite programar entre 10 minutos y 30 "
         "días adelante. Antes de programar una tanda, mostrale al usuario los textos y horarios."
     ),
@@ -233,7 +234,8 @@ async def _graph(metodo: str, ruta: str, data: dict | None = None, files: dict |
         if codigo == 190:
             pista = " → El token venció o es inválido: generá uno nuevo con obtener_token.py."
         elif codigo in (10, 200):
-            pista = " → Falta el permiso pages_manage_posts o no sos admin de la página."
+            pista = (" → Falta un permiso (pages_manage_posts para publicar, read_insights para "
+                     "estadísticas) o no sos admin de la página.")
         elif codigo in (4, 17, 32, 613):
             pista = " → Límite de llamadas de Meta; esperá unos minutos."
         raise ErrorFacebook(f"Meta respondió error {codigo}: {msg}{pista}")
@@ -986,6 +988,176 @@ async def posts_recientes(limite: int = 10, pagina: Pagina = "tocoa") -> str:
         creado = p.get("created_time", "")[:16].replace("T", " ")
         texto = (p.get("message") or "").replace("\n", " ")
         lineas.append(f"- {creado} UTC · {texto[:90]} · {p.get('permalink_url', p['id'])}")
+    return "\n".join(lineas)
+
+
+# ---------------------------------------------------------------------------
+# Estadísticas de Reels (solo lectura). Meta solo da estas métricas con period=lifetime.
+# ---------------------------------------------------------------------------
+
+METRICAS_REEL = [
+    "blue_reels_play_count", "fb_reels_total_plays", "fb_reels_replay_count",
+    "post_impressions_unique", "post_video_avg_time_watched", "post_video_view_time",
+    "post_video_followers", "post_video_likes_by_reaction_type", "post_video_social_actions",
+    "post_video_retention_graph",
+]
+# Si Meta rechaza alguna métrica (cambian seguido), se reintenta solo con estas.
+METRICAS_REEL_BASICAS = ["blue_reels_play_count", "fb_reels_total_plays",
+                         "post_impressions_unique", "post_video_avg_time_watched"]
+SOLO_LECTURA = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True)
+
+
+def _num(valor) -> int | float:
+    """Un número, o la suma si Meta devuelve un desglose (ej. reacciones por tipo)."""
+    if isinstance(valor, dict):
+        return sum(v for v in valor.values() if isinstance(v, (int, float)))
+    return valor if isinstance(valor, (int, float)) else 0
+
+
+def _desglose(valor) -> str:
+    if isinstance(valor, dict) and valor:
+        return " (" + ", ".join(f"{k.lower()}: {v}" for k, v in valor.items()) + ")"
+    return ""
+
+
+def _segundos(ms) -> str:
+    return f"{_num(ms) / 1000:.1f} s"
+
+
+def _retencion(valor) -> str:
+    """Resume la curva de retención: qué parte de las reproducciones sigue al 25/50/75/100 %."""
+    if not isinstance(valor, dict) or not valor:
+        return "—"
+    puntos = sorted((int(k), float(v)) for k, v in valor.items() if str(k).isdigit())
+    if not puntos:
+        return "—"
+    ultimo = puntos[-1][0] or 1
+    partes = []
+    for marca in (25, 50, 75, 100):
+        objetivo = ultimo * marca / 100
+        _, v = min(puntos, key=lambda p: abs(p[0] - objetivo))
+        partes.append(f"{marca}%→{v * 100 if v <= 1 else v:.0f}%")
+    return ", ".join(partes)
+
+
+async def _metricas_reel(reel_id: str, token: str) -> dict:
+    params = {"metric": ",".join(METRICAS_REEL), "period": "lifetime"}
+    try:
+        res = await _graph("GET", f"{reel_id}/video_insights", params=params, token=token)
+    except ErrorFacebook as e:
+        if "error 100:" not in str(e):  # 100 = parámetro inválido (una métrica ya no existe)
+            raise
+        params["metric"] = ",".join(METRICAS_REEL_BASICAS)
+        res = await _graph("GET", f"{reel_id}/video_insights", params=params, token=token)
+    metricas = {}
+    for m in res.get("data", []):
+        valores = m.get("values") or [{}]
+        metricas[m.get("name")] = valores[-1].get("value")
+    return metricas
+
+
+def _texto_metricas(m: dict) -> list[str]:
+    if not m:
+        return ["  (Meta todavía no tiene estadísticas para este reel)"]
+    filas = [
+        ("Reproducciones (sin repeticiones)", "blue_reels_play_count", str),
+        ("Reproducciones totales", "fb_reels_total_plays", str),
+        ("Repeticiones", "fb_reels_replay_count", str),
+        ("Personas alcanzadas", "post_impressions_unique", str),
+        ("Tiempo medio visto", "post_video_avg_time_watched", _segundos),
+        ("Tiempo total visto", "post_video_view_time", lambda v: f"{_num(v) / 3_600_000:.1f} h"),
+        ("Seguidores ganados", "post_video_followers", str),
+    ]
+    lineas = [f"  {etiqueta}: {fmt(m[clave])}" for etiqueta, clave, fmt in filas if clave in m]
+    if "post_video_likes_by_reaction_type" in m:
+        v = m["post_video_likes_by_reaction_type"]
+        lineas.append(f"  Reacciones: {_num(v)}{_desglose(v)}")
+    if "post_video_social_actions" in m:
+        v = m["post_video_social_actions"]
+        lineas.append(f"  Comentarios + compartidos: {_num(v)}{_desglose(v)}")
+    if "post_video_retention_graph" in m:
+        lineas.append(f"  Retención (siguen viendo): {_retencion(m['post_video_retention_graph'])}")
+    return lineas
+
+
+async def _listar_reels(page_id: str, token: str, limite: int) -> list[dict]:
+    res = await _graph("GET", f"{page_id}/video_reels", params={
+        "fields": "id,description,created_time,permalink_url,length", "limit": str(limite),
+    }, token=token)
+    return res.get("data", [])
+
+
+def _cabecera_reel(r: dict) -> str:
+    creado = (r.get("created_time") or "")[:16].replace("T", " ")
+    texto = (r.get("description") or "").replace("\n", " ")[:80]
+    dur = f" · {float(r['length']):.0f} s" if r.get("length") else ""
+    enlace = r.get("permalink_url") or ""
+    if enlace.startswith("/"):
+        enlace = "https://www.facebook.com" + enlace
+    return f"{creado} UTC{dur} · ID {r.get('id')} · {texto or '(sin texto)'}" + (f"\n  {enlace}" if enlace else "")
+
+
+@mcp.tool(annotations=SOLO_LECTURA)
+async def reels_recientes(limite: int = 10, pagina: Pagina = "tocoa") -> str:
+    """Lista los Reels de una página ('tocoa' o 'floristeria') con su ID, para consultar estadísticas."""
+    page_id, token, nombre = _pagina(pagina)
+    reels = await _listar_reels(page_id, token, max(1, min(limite, 50)))
+    if not reels:
+        return f"No encontré Reels en {nombre}."
+    return f"{len(reels)} Reel(s) de {nombre}:\n" + "\n".join(f"- {_cabecera_reel(r)}" for r in reels)
+
+
+@mcp.tool(annotations=SOLO_LECTURA)
+async def estadisticas_reel(reel_id: str, pagina: Pagina = "tocoa") -> str:
+    """Estadísticas acumuladas de UN Reel: reproducciones, alcance, tiempo visto, retención,
+    reacciones, comentarios+compartidos y seguidores ganados. reel_id sale de reels_recientes.
+    pagina: la página dueña del Reel ('tocoa' por defecto o 'floristeria').
+    """
+    _, token, nombre = _pagina(pagina)
+    m = await _metricas_reel(reel_id.strip(), token)
+    return "\n".join([f"Reel {reel_id} de {nombre} (acumulado desde que se publicó):", *_texto_metricas(m)])
+
+
+@mcp.tool(annotations=SOLO_LECTURA)
+async def resumen_reels(limite: int = 10, pagina: Pagina = "tocoa",
+                        ordenar_por: Literal["fecha", "reproducciones", "alcance", "tiempo_visto"] = "fecha") -> str:
+    """Compara los últimos Reels de una página con sus estadísticas principales, para ver cuáles
+    funcionaron mejor. limite: hasta 25. ordenar_por: fecha, reproducciones, alcance o tiempo_visto.
+    """
+    page_id, token, nombre = _pagina(pagina)
+    reels = await _listar_reels(page_id, token, max(1, min(limite, 25)))
+    if not reels:
+        return f"No encontré Reels en {nombre}."
+    limite_concurrencia = asyncio.Semaphore(5)
+
+    async def con_metricas(r: dict) -> tuple[dict, dict | str]:
+        async with limite_concurrencia:
+            try:
+                return r, await _metricas_reel(r["id"], token)
+            except ErrorFacebook as e:
+                return r, str(e)
+
+    filas = await asyncio.gather(*(con_metricas(r) for r in reels))
+    clave = {"reproducciones": "fb_reels_total_plays", "alcance": "post_impressions_unique",
+             "tiempo_visto": "post_video_view_time"}.get(ordenar_por)
+    if clave:
+        filas.sort(key=lambda f: _num(f[1].get(clave)) if isinstance(f[1], dict) else -1, reverse=True)
+    lineas = [f"{len(filas)} Reel(s) de {nombre}" + (f", ordenados por {ordenar_por}" if clave else "") + ":"]
+    for r, m in filas:
+        lineas.append(f"- {_cabecera_reel(r)}")
+        if isinstance(m, str):
+            lineas.append(f"  No pude leer estadísticas: {m}")
+        elif not m:
+            lineas.append("  (sin estadísticas todavía)")
+        else:
+            lineas.append(
+                f"  {_num(m.get('fb_reels_total_plays'))} reproducciones · "
+                f"{_num(m.get('post_impressions_unique'))} personas · "
+                f"{_segundos(m.get('post_video_avg_time_watched'))} de media · "
+                f"{_num(m.get('post_video_likes_by_reaction_type'))} reacciones · "
+                f"{_num(m.get('post_video_social_actions'))} coment.+compart. · "
+                f"{_num(m.get('post_video_followers'))} seguidores"
+            )
     return "\n".join(lineas)
 
 
