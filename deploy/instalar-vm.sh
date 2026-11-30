@@ -56,7 +56,7 @@ cat > /etc/caddy/Caddyfile <<EOF
 $DOMINIO {
 	encode gzip
 	request_body {
-		max_size 100MB
+		max_size 1100MB
 	}
 	reverse_proxy 127.0.0.1:8000
 }

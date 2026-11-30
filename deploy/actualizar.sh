@@ -34,6 +34,9 @@ for name in ("programar_post_con_imagenes", "verificar_imagenes_chat"):
     assert tool.meta["openai/fileParams"] == ["imagenes"]
     assert tool.inputSchema["properties"]["imagenes"]["maxItems"] == 10
 assert tools["verificar_imagenes_chat"].annotations.readOnlyHint
+for name in ("publicar_video_chat", "verificar_video_chat"):
+    assert tools[name].meta["openai/fileParams"] == ["video"]
+assert "publicar_video" in tools
 PY
 then
     echo "Falló la comprobación con el venv de fbmcp. No se reemplazó server.py." >&2

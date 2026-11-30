@@ -1,7 +1,7 @@
 {$DOMINIO} {
 	encode gzip
 	request_body {
-		max_size 100MB
+		max_size 1100MB
 	}
 	reverse_proxy mcp:8000
 }

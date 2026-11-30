@@ -59,6 +59,7 @@ Pagina = Literal["tocoa", "floristeria"]
 TOKENS = [t for _, t in PAGINAS.values() if t]
 GRAPH_VERSION = os.environ.get("FB_GRAPH_VERSION", "v25.0")
 GRAPH_URL = os.environ.get("FB_GRAPH_URL", "https://graph.facebook.com")
+GRAPH_VIDEO_URL = os.environ.get("FB_GRAPH_VIDEO_URL", "https://graph-video.facebook.com")
 TZ = ZoneInfo(os.environ.get("ZONA_HORARIA", "America/Tegucigalpa"))
 SECRET = os.environ.get("MCP_SECRET", "")
 DATA_DIR = Path(os.environ.get("DATA_DIR", "./data"))
@@ -73,8 +74,12 @@ MAX_ANTICIPACION = timedelta(days=int(os.environ.get("MAX_DIAS_PROGRAMAR", "30")
 BANDEJA = DATA_DIR / "bandeja"      # fotos esperando ser usadas
 USADAS = DATA_DIR / "usadas"        # fotos ya programadas/publicadas
 REGISTRO = DATA_DIR / "registro.jsonl"
-EXTENSIONES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}
+EXTENSIONES_IMAGEN = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}
+EXTENSIONES_VIDEO = {".mp4", ".mov", ".m4v", ".webm", ".avi", ".mkv"}
+EXTENSIONES = EXTENSIONES_IMAGEN | EXTENSIONES_VIDEO
 MAX_BYTES_META = 4 * 1024 * 1024    # comprimimos por encima de esto
+# Subida simple (no reanudable) a Meta: hasta 1 GB y 20 minutos de duración.
+MAX_BYTES_VIDEO = int(os.environ.get("MAX_MB_VIDEO", "1024")) * 1024 * 1024
 
 for d in (BANDEJA, USADAS):
     d.mkdir(parents=True, exist_ok=True)
@@ -107,10 +112,12 @@ mcp = FastMCP(
         "si la elegiste por el contenido, decíselo al usuario. En cualquier otro caso usá 'tocoa'. "
         "Publicá, programá o borrá SOLO cuando el usuario lo pida de forma explícita (ej. 'publicalo', "
         "'subilo a Facebook'); generar o mostrar una imagen no es permiso para publicarla. "
-        "Las fotos se suben a la bandeja desde la página web del servidor; usá listar_imagenes y "
-        "ver_imagen para conocerlas antes de escribir el texto. Para imágenes adjuntas en el chat usá "
+        "Las fotos y videos se suben a la bandeja desde la página web del servidor; usá listar_imagenes "
+        "y ver_imagen para conocerlas antes de escribir el texto. Para imágenes adjuntas en el chat usá "
         "programar_post_con_imagenes o verificar_imagenes_chat y pasá el archivo adjunto mismo en "
-        "'imagenes'; nunca escribas rutas /mnt/data ni sandbox:. Las fechas se interpretan en hora "
+        "'imagenes'. Para un video adjunto en el chat usá publicar_video_chat (o verificar_video_chat) "
+        "y para un video de la bandeja publicar_video; un post de video lleva un solo video y no se "
+        "mezcla con fotos. Nunca escribas rutas /mnt/data ni sandbox:. Las fechas se interpretan en hora "
         "de Honduras si no traen zona horaria. Meta solo permite programar entre 10 minutos y 30 "
         "días adelante. Antes de programar una tanda, mostrale al usuario los textos y horarios."
     ),
@@ -198,15 +205,16 @@ def _registrar(evento: dict) -> None:
 
 
 async def _graph(metodo: str, ruta: str, data: dict | None = None, files: dict | None = None,
-                 params: dict | None = None, token: str | None = None) -> dict:
+                 params: dict | None = None, token: str | None = None,
+                 base: str = GRAPH_URL, timeout: float = 90) -> dict:
     """Llama a la Graph API y convierte los errores de Meta en mensajes claros."""
     if DRY_RUN:
         falso = f"{ruta.split('/')[0] or '000'}_{int(time.time() * 1000)}"
         return {"id": falso, "dry_run": True, "data": []}
-    url = f"{GRAPH_URL}/{GRAPH_VERSION}/{ruta.lstrip('/')}"
+    url = f"{base}/{GRAPH_VERSION}/{ruta.lstrip('/')}"
     params = {**(params or {}), "access_token": token or PAGE_TOKEN}
     try:
-        async with httpx.AsyncClient(timeout=90) as cliente:
+        async with httpx.AsyncClient(timeout=timeout) as cliente:
             r = await cliente.request(metodo, url, params=params, data=data, files=files)
     except httpx.HTTPError:
         raise ErrorFacebook("No pude completar la solicitud a Meta.") from None
@@ -294,7 +302,8 @@ async def _crear_post(texto: str, imagenes: list[str], link: str | None,
     if len(imagenes) > 10:
         raise ValueError("Máximo 10 imágenes por post.")
     for n in imagenes:  # validar antes de subir nada
-        _ruta_bandeja(n)
+        if _ruta_bandeja(n).suffix.lower() in EXTENSIONES_VIDEO:
+            raise ValueError(f"'{n}' es un video: publicalo con publicar_video (un video por post).")
 
     data: dict[str, str] = {}
     if texto.strip():
@@ -318,6 +327,55 @@ async def _crear_post(texto: str, imagenes: list[str], link: str | None,
     return res
 
 
+def _tipo_video(ruta: Path) -> str | None:
+    """Reconoce el contenedor por sus primeros bytes (no por la extensión). None si no es video."""
+    with ruta.open("rb") as f:
+        cabecera = f.read(16)
+    if cabecera[4:8] == b"ftyp":
+        return ".mov" if cabecera[8:12] == b"qt  " else ".mp4"
+    if cabecera[:4] == b"\x1a\x45\xdf\xa3":
+        return ".webm"
+    if cabecera[:4] == b"RIFF" and cabecera[8:12] == b"AVI ":
+        return ".avi"
+    return None
+
+
+async def _crear_video(texto: str, nombre: str, titulo: str | None,
+                       programado_ts: int | None, pagina: str | None = None) -> dict:
+    """Sube un video de la bandeja a la página como post de video (publicado o programado)."""
+    page_id, token, nombre_pagina = _pagina(pagina)
+    ruta = _ruta_bandeja(nombre)
+    if ruta.suffix.lower() not in EXTENSIONES_VIDEO or _tipo_video(ruta) is None:
+        raise ValueError(f"'{nombre}' no es un video válido (MP4, MOV, WEBM o AVI).")
+    tamano = ruta.stat().st_size
+    if tamano > MAX_BYTES_VIDEO:
+        raise ValueError(f"El video pesa {tamano // (1024 * 1024)} MB; el máximo es "
+                         f"{MAX_BYTES_VIDEO // (1024 * 1024)} MB.")
+
+    data: dict[str, str] = {}
+    if texto.strip():
+        data["description"] = texto
+    if titulo and titulo.strip():
+        data["title"] = titulo.strip()
+    if programado_ts is not None:
+        data["published"] = "false"
+        data["scheduled_publish_time"] = str(programado_ts)
+
+    mime = {".mov": "video/quicktime", ".webm": "video/webm", ".avi": "video/x-msvideo",
+            ".mkv": "video/x-matroska"}.get(ruta.suffix.lower(), "video/mp4")
+    with ruta.open("rb") as archivo:  # httpx lo envía por partes, sin cargarlo entero en memoria
+        res = await _graph("POST", f"{page_id}/videos", data=data,
+                           files={"source": (ruta.name, archivo, mime)},
+                           token=token, base=GRAPH_VIDEO_URL, timeout=900)
+    res["pagina"] = nombre_pagina
+    _mover_a_usadas([nombre])
+    _registrar({"accion": "video programado" if programado_ts else "video publicado",
+                "video_id": res.get("id"), "pagina": nombre_pagina,
+                "hora": _fmt_ts(programado_ts) if programado_ts else "ahora",
+                "video": nombre, "bytes": tamano, "texto": texto[:200]})
+    return res
+
+
 # ---------------------------------------------------------------------------
 # Herramientas MCP
 # ---------------------------------------------------------------------------
@@ -336,6 +394,10 @@ META_ARCHIVOS_CHAT = {"openai/fileParams": ["imagenes"]}
 ERROR_ARCHIVO_CHAT = (
     "ChatGPT no entregó un enlace de descarga para la imagen. "
     "Adjuntala de nuevo desde ChatGPT web o usá la página /subir."
+)
+ERROR_VIDEO_CHAT = (
+    "ChatGPT no entregó un enlace de descarga para el video. "
+    "Adjuntalo de nuevo desde ChatGPT web o subilo en la página /subir."
 )
 FORMATOS_CHAT = {
     "JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp",
@@ -359,9 +421,9 @@ def _host_permitido(host: str) -> bool:
             or bool(_BLOB_OPENAI.match(host)))
 
 
-def _url_archivo_chat(archivo: ArchivoChat) -> httpx.URL:
+def _url_archivo_chat(archivo: ArchivoChat, tipo: str = "image") -> httpx.URL:
     if not archivo["download_url"].strip() or not archivo["file_id"].strip():
-        raise ValueError(ERROR_ARCHIVO_CHAT)
+        raise ValueError(ERROR_ARCHIVO_CHAT if tipo == "image" else ERROR_VIDEO_CHAT)
     crudo = archivo["download_url"].strip()
     if crudo.startswith(("/mnt/", "sandbox:", "file:")):
         raise ValueError(
@@ -370,8 +432,8 @@ def _url_archivo_chat(archivo: ArchivoChat) -> httpx.URL:
             "adjuntala en el chat desde ChatGPT web y pedí publicar de nuevo."
         )
     mime = archivo.get("mime_type", "").split(";", 1)[0].strip().lower()
-    if mime and not mime.startswith("image/") and mime != "application/octet-stream":
-        raise ValueError("Adjuntá un archivo de imagen.")
+    if mime and not mime.startswith(f"{tipo}/") and mime != "application/octet-stream":
+        raise ValueError("Adjuntá un archivo de imagen." if tipo == "image" else "Adjuntá un archivo de video.")
     try:
         url = httpx.URL(archivo["download_url"])
     except (httpx.InvalidURL, ValueError):
@@ -388,27 +450,30 @@ def _url_archivo_chat(archivo: ArchivoChat) -> httpx.URL:
     return url
 
 
-async def _descargar_archivo_chat(cliente: httpx.AsyncClient, url: httpx.URL, ruta: Path) -> int:
+async def _descargar_archivo_chat(cliente: httpx.AsyncClient, url: httpx.URL, ruta: Path,
+                                  max_bytes: int = MAX_BYTES_CHAT, segundos: float = 45,
+                                  que: str = "imagen") -> int:
+    demasiado = f"Cada {que} puede pesar hasta {max_bytes // (1024 * 1024)} MiB."
     try:
-        async with asyncio.timeout(45):
+        async with asyncio.timeout(segundos):
             async with cliente.stream("GET", url, headers={"Accept-Encoding": "identity"}) as r:
                 r.raise_for_status()
                 if r.headers.get("Content-Encoding", "identity").lower() != "identity":
                     raise ValueError("El servidor envió una codificación de descarga incompatible.")
                 longitud = r.headers.get("Content-Length", "")
-                if longitud.isascii() and longitud.isdecimal() and int(longitud) > MAX_BYTES_CHAT:
-                    raise ValueError("Cada imagen puede pesar hasta 25 MiB.")
+                if longitud.isascii() and longitud.isdecimal() and int(longitud) > max_bytes:
+                    raise ValueError(demasiado)
                 total = 0
                 with ruta.open("wb") as salida:
-                    async for bloque in r.aiter_raw(64 * 1024):
+                    async for bloque in r.aiter_raw(256 * 1024):
                         total += len(bloque)
-                        if total > MAX_BYTES_CHAT:
-                            raise ValueError("Cada imagen puede pesar hasta 25 MiB.")
+                        if total > max_bytes:
+                            raise ValueError(demasiado)
                         salida.write(bloque)
                 return total
     except (httpx.HTTPError, httpx.InvalidURL, TimeoutError):
         raise ValueError(
-            "No pude descargar la imagen. Volvé a adjuntarla desde ChatGPT web "
+            f"No pude descargar el archivo ({que}). Volvé a adjuntarlo desde ChatGPT web "
             "para obtener un enlace nuevo o usá la página /subir."
         ) from None
 
@@ -638,6 +703,126 @@ _anunciar_esquema(
 )
 
 
+# ---------------------------------------------------------------------------
+# Videos
+# ---------------------------------------------------------------------------
+
+# ChatGPT acepta adjuntos de hasta 512 MB; el servidor deja configurar un tope menor.
+MAX_BYTES_VIDEO_CHAT = min(MAX_BYTES_VIDEO, 512 * 1024 * 1024)
+
+
+def _resultado_video(res: dict, dt: datetime | None) -> str:
+    extra = " (simulado)" if res.get("dry_run") else ""
+    donde = f" en {res.get('pagina', NOMBRES_PAGINA['tocoa'])}"
+    cuando = ("publicado" if dt is None
+              else f"programado para {dt.astimezone(TZ):%Y-%m-%d %H:%M} (hora Honduras)")
+    return (f"Video {cuando}{extra}{donde}. ID del video: {res.get('id')}. "
+            "Facebook tarda unos minutos en procesarlo antes de que se vea.")
+
+
+async def _recibir_video_chat(video: ArchivoChat | str, temporal: Path) -> tuple[Path, int]:
+    _log.warning("video del chat recibido: %s", _describir_entrada(video))
+    if isinstance(video, str):
+        raise ValueError(ERROR_VIDEO_CHAT)
+    url = _url_archivo_chat(video, "video")
+    parcial = temporal / "video.descarga"
+    async with httpx.AsyncClient(timeout=30, follow_redirects=False, trust_env=False) as cliente:
+        total = await _descargar_archivo_chat(cliente, url, parcial, MAX_BYTES_VIDEO_CHAT, 900, "video")
+    extension = _tipo_video(parcial)
+    if extension is None:
+        raise ValueError("El archivo no es un video compatible (MP4, MOV, WEBM o AVI).")
+    base = Path(_nombre_seguro(video.get("file_name") or "video")).stem[:80]
+    ruta = temporal / _nombre_seguro(f"{base}-{secrets.token_hex(12)}{extension}")
+    parcial.rename(ruta)
+    return ruta, total
+
+
+@mcp.tool(
+    meta={"openai/fileParams": ["video"]},
+    annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
+)
+async def verificar_video_chat(video: EntradaArchivoChat) -> str:
+    """Comprueba UN video adjunto en el chat (formato y tamaño). No publica nada.
+    Pasá el archivo adjunto mismo en 'video'; nunca rutas /mnt/data ni sandbox:.
+    """
+    async with _archivos_chat_en_curso:
+        with TemporaryDirectory(prefix=".chat-", dir=DATA_DIR) as carpeta:
+            ruta, total = await _recibir_video_chat(video, Path(carpeta))
+    return (f"Video recibido: {ruta.suffix[1:].upper()}, {total / (1024 * 1024):.1f} MB. "
+            "Sin cambios en Facebook.")
+
+
+@mcp.tool(
+    meta={"openai/fileParams": ["video"]},
+    annotations=ToolAnnotations(
+        readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True,
+    ),
+)
+async def publicar_video_chat(texto: str, video: EntradaArchivoChat, fecha: str | None = None,
+                              titulo: str | None = None, pagina: Pagina = "tocoa") -> str:
+    """Publica o programa un post con UN video adjunto en el chat. Usala SOLO si el usuario pide
+    publicar de forma explícita. Sin fecha publica ya; con fecha ('AAAA-MM-DD HH:MM', hora de
+    Honduras) programa. titulo es opcional. pagina: 'tocoa' (por defecto) o 'floristeria'.
+    Pasá el archivo adjunto mismo en 'video'; nunca rutas /mnt/data ni sandbox:.
+    """
+    dt = _parse_fecha(fecha) if fecha is not None else None
+    ts = _validar_programacion(dt) if dt is not None else None
+    _pagina(pagina)  # falla antes de descargar si la página no está conectada
+    async with _archivos_chat_en_curso:
+        with TemporaryDirectory(prefix=".chat-", dir=DATA_DIR) as carpeta:
+            ruta, _ = await _recibir_video_chat(video, Path(carpeta))
+            if dt is not None:
+                ts = _validar_programacion(dt)  # la descarga pudo tardar
+            ruta.rename(BANDEJA / ruta.name)
+        try:
+            res = await _crear_video(texto, ruta.name, titulo, ts, pagina)
+        except Exception:
+            (BANDEJA / ruta.name).unlink(missing_ok=True)
+            raise
+    return _resultado_video(res, dt)
+
+
+@mcp.tool()
+async def publicar_video(texto: str, video: str, fecha: str | None = None,
+                         titulo: str | None = None, pagina: Pagina = "tocoa") -> str:
+    """Publica o programa un post con UN video de la bandeja. Usala SOLO si el usuario pide
+    publicar o programar de forma explícita.
+
+    Args:
+        texto: Texto del post (descripción del video).
+        video: Nombre del video en la bandeja (ver listar_imagenes).
+        fecha: Opcional. 'AAAA-MM-DD HH:MM' en hora de Honduras, entre 10 minutos y 30 días
+               adelante. Si se omite, publica ya.
+        titulo: Título del video. Opcional.
+        pagina: 'tocoa' (por defecto) o 'floristeria' (si lo pide o el contenido es floral).
+    """
+    dt = _parse_fecha(fecha) if fecha is not None else None
+    ts = _validar_programacion(dt) if dt is not None else None
+    res = await _crear_video(texto, video, titulo, ts, pagina)
+    return _resultado_video(res, dt)
+
+
+_VIDEO = {
+    "$ref": "#/$defs/OpenAIFile",
+    "description": "El video adjunto en el chat (el archivo mismo). Nunca escribas rutas /mnt/data ni sandbox:.",
+}
+_anunciar_esquema("verificar_video_chat", {"video": _VIDEO}, ["video"])
+_anunciar_esquema(
+    "publicar_video_chat",
+    {
+        "texto": {"type": "string", "description": "Texto completo del post (descripción del video)."},
+        "video": _VIDEO,
+        "fecha": {
+            "type": "string",
+            "description": "Opcional. 'AAAA-MM-DD HH:MM' en hora de Honduras. Si se omite, publica ya.",
+        },
+        "titulo": {"type": "string", "description": "Opcional. Título del video."},
+        "pagina": _PAGINA,
+    },
+    ["texto", "video"],
+)
+
+
 
 @mcp.tool()
 async def info_pagina(pagina: Pagina = "tocoa") -> str:
@@ -654,27 +839,35 @@ async def info_pagina(pagina: Pagina = "tocoa") -> str:
 
 @mcp.tool()
 def listar_imagenes() -> str:
-    """Lista las fotos en la bandeja (subidas y aún no usadas) con tamaño y dimensiones."""
+    """Lista las fotos y videos de la bandeja (subidos y aún no usados) con tamaño y dimensiones.
+    Los videos aparecen marcados [video] y se publican con publicar_video."""
     filas = []
     for ruta in sorted(BANDEJA.iterdir(), key=lambda p: p.stat().st_mtime):
         if ruta.suffix.lower() not in EXTENSIONES:
+            continue
+        subida = datetime.fromtimestamp(ruta.stat().st_mtime, TZ).strftime("%Y-%m-%d %H:%M")
+        if ruta.suffix.lower() in EXTENSIONES_VIDEO:
+            mb = ruta.stat().st_size / (1024 * 1024)
+            filas.append(f"- [video] {ruta.name}  ({mb:.1f} MB, subido {subida})")
             continue
         try:
             with PILImage.open(ruta) as im:
                 dims = f"{im.width}x{im.height}"
         except Exception:
             dims = "?"
-        subida = datetime.fromtimestamp(ruta.stat().st_mtime, TZ).strftime("%Y-%m-%d %H:%M")
         filas.append(f"- {ruta.name}  ({dims}, {ruta.stat().st_size // 1024} KB, subida {subida})")
     if not filas:
-        return "La bandeja está vacía. Subí fotos en la página /subir del servidor."
-    return f"{len(filas)} imagen(es) en la bandeja:\n" + "\n".join(filas)
+        return "La bandeja está vacía. Subí fotos o videos en la página /subir del servidor."
+    return f"{len(filas)} archivo(s) en la bandeja:\n" + "\n".join(filas)
 
 
 @mcp.tool()
 def ver_imagen(nombre: str) -> Image:
     """Devuelve una vista previa de una foto de la bandeja para poder describir el producto y escribir el texto del post."""
     ruta = _ruta_bandeja(nombre)
+    if ruta.suffix.lower() in EXTENSIONES_VIDEO:
+        raise ValueError(f"'{nombre}' es un video: no tengo vista previa. Pedile al usuario que "
+                         "describa su contenido para escribir el texto.")
     with PILImage.open(ruta) as im:
         im = ImageOps.exif_transpose(im).convert("RGB")
         im.thumbnail((768, 768))
@@ -807,14 +1000,14 @@ body{{font-family:system-ui,sans-serif;max-width:640px;margin:2rem auto;padding:
 h1{{font-size:1.3rem}} .caja{{border:2px dashed #3a3f4b;border-radius:12px;padding:1.5rem;text-align:center}}
 input[type=file]{{margin:1rem 0}} button{{background:#1877f2;color:#fff;border:0;border-radius:8px;padding:.7rem 1.4rem;font-size:1rem}}
 ul{{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:.6rem}}
-li{{font-size:.7rem;word-break:break-all}} img{{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px}}
+li{{font-size:.7rem;word-break:break-all}} img,video{{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;background:#000}}
 .ok{{background:#14361f;padding:.6rem;border-radius:8px}}
 </style></head><body>
-<h1>Bandeja de fotos — Facebook Multiplanet</h1>
+<h1>Bandeja de fotos y videos — Facebook Multiplanet</h1>
 {mensaje}
 <form class="caja" method="post" enctype="multipart/form-data">
-<div>Elegí una o varias fotos</div>
-<input type="file" name="fotos" accept="image/*" multiple required><br>
+<div>Elegí una o varias fotos o videos</div>
+<input type="file" name="fotos" accept="image/*,video/*" multiple required><br>
 <button type="submit">Subir</button></form>
 <h2 style="font-size:1rem">En la bandeja ({n})</h2><ul>{items}</ul>
 </body></html>"""
@@ -837,17 +1030,22 @@ async def subir(request: Request):
             while destino.exists():
                 destino = BANDEJA / f"{Path(nombre).stem}-{i}{Path(nombre).suffix}"
                 i += 1
-            destino.write_bytes(await archivo.read())
+            with destino.open("wb") as salida:  # copiar por partes: los videos pueden pesar mucho
+                await asyncio.to_thread(shutil.copyfileobj, archivo.file, salida, 1024 * 1024)
             guardadas += 1
         return RedirectResponse(f"/subir/{SECRET}?ok={guardadas}", status_code=303)
     if "ok" in request.query_params:
-        mensaje = f'<p class="ok">Listo: {html.escape(request.query_params["ok"])} foto(s) subidas.</p>'
+        mensaje = f'<p class="ok">Listo: {html.escape(request.query_params["ok"])} archivo(s) subidos.</p>'
     archivos = sorted((p for p in BANDEJA.iterdir() if p.suffix.lower() in EXTENSIONES),
                       key=lambda p: p.stat().st_mtime, reverse=True)
-    items = "".join(
-        f'<li><img src="/foto/{SECRET}/{html.escape(p.name)}" loading="lazy">{html.escape(p.name)}</li>'
-        for p in archivos
-    )
+
+    def miniatura(p: Path) -> str:
+        src = f"/foto/{SECRET}/{html.escape(p.name)}"
+        if p.suffix.lower() in EXTENSIONES_VIDEO:
+            return f'<video src="{src}#t=0.5" preload="metadata" muted controls></video>'
+        return f'<img src="{src}" loading="lazy">'
+
+    items = "".join(f"<li>{miniatura(p)}{html.escape(p.name)}</li>" for p in archivos)
     return HTMLResponse(PAGINA_SUBIR.format(mensaje=mensaje, n=len(archivos), items=items))
 
 

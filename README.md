@@ -12,16 +12,20 @@ Dos páginas: `tocoa` (por defecto) y `floristeria`. Las herramientas de publica
 |---|---|
 | `programar_post_con_imagenes` | Publica o programa un post con 1–10 imágenes **adjuntas en el chat de ChatGPT** (`openai/fileParams`). Sin `fecha` publica ya |
 | `verificar_imagenes_chat` | Comprueba que llegaron las imágenes del chat (formato, tamaño). No publica nada |
-| `listar_imagenes` / `ver_imagen` | Fotos subidas a la bandeja desde la página web |
+| `publicar_video_chat` / `verificar_video_chat` | Publica o programa un post con **un video adjunto en el chat** (hasta 512 MB, límite de ChatGPT). Sin `fecha` publica ya |
+| `publicar_video` | Publica o programa un video de la bandeja (hasta 1 GB) |
+| `listar_imagenes` / `ver_imagen` | Fotos y videos subidos a la bandeja desde la página web (los videos no tienen vista previa) |
 | `programar_post` / `publicar_ahora` | Post con texto, fotos de la bandeja o un link |
 | `listar_programados` / `reprogramar` / `publicar_programado_ya` / `borrar_post` | Administrar la cola |
 | `posts_recientes` / `info_pagina` | Consultas |
 
-Páginas web del servidor: `/subir/<MCP_SECRET>` (subir fotos a la bandeja), `/privacidad`
+Páginas web del servidor: `/subir/<MCP_SECRET>` (subir fotos y videos a la bandeja), `/privacidad`
 (la exige Meta para el modo Live) y `/salud`.
 
 Límites de Meta: programar entre 10 minutos y 30 días adelante; Reels y Stories no se
-pueden programar por la API.
+pueden programar por la API. Los videos se suben como post de video normal (MP4, MOV, WEBM o
+AVI; hasta 1 GB y 20 minutos), uno por post y sin mezclar con fotos; Facebook tarda unos
+minutos en procesarlos. `MAX_MB_VIDEO` baja el tope si hace falta.
 
 ## Despliegue actual
 
