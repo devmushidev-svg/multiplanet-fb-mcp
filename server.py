@@ -997,13 +997,14 @@ async def posts_recientes(limite: int = 10, pagina: Pagina = "tocoa") -> str:
 
 METRICAS_REEL = [
     "blue_reels_play_count", "fb_reels_total_plays", "fb_reels_replay_count",
-    "post_impressions_unique", "post_video_avg_time_watched", "post_video_view_time",
+    "post_video_avg_time_watched", "post_video_view_time",
     "post_video_followers", "post_video_likes_by_reaction_type", "post_video_social_actions",
     "post_video_retention_graph",
 ]
-# Si Meta rechaza alguna métrica (cambian seguido), se reintenta solo con estas.
-METRICAS_REEL_BASICAS = ["blue_reels_play_count", "fb_reels_total_plays",
-                         "post_impressions_unique", "post_video_avg_time_watched"]
+# Alcance histórico y métricas de visualización nuevas: no son equivalentes.
+METRICAS_MEDIA_REEL = ["post_media_view", "post_total_media_view_unique"]
+METRICAS_REEL_OPCIONALES = ["post_impressions_unique", *METRICAS_MEDIA_REEL,
+                            "total_video_views"]
 SOLO_LECTURA = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True)
 
 
@@ -1040,30 +1041,96 @@ def _retencion(valor) -> str:
     return ", ".join(partes)
 
 
-async def _metricas_reel(reel_id: str, token: str) -> dict:
-    params = {"metric": ",".join(METRICAS_REEL), "period": "lifetime"}
+async def _consultar_metricas(ruta: str, token: str, claves: list[str]) -> dict:
+    """Aísla métricas inválidas sin perder las válidas; no oculta errores de permisos."""
     try:
-        res = await _graph("GET", f"{reel_id}/video_insights", params=params, token=token)
+        res = await _graph("GET", ruta, params={
+            "metric": ",".join(claves), "period": "lifetime",
+        }, token=token, timeout=20)
     except ErrorFacebook as e:
-        if "error 100:" not in str(e):  # 100 = parámetro inválido (una métrica ya no existe)
+        mensaje = str(e).lower()
+        if "error 100:" not in mensaje or "metric" not in mensaje:
             raise
-        params["metric"] = ",".join(METRICAS_REEL_BASICAS)
-        res = await _graph("GET", f"{reel_id}/video_insights", params=params, token=token)
+        if len(claves) == 1:
+            return {}
+        mitad = len(claves) // 2
+        # Secuencial para respetar el límite de concurrencia de resumen_reels.
+        izquierda = await _consultar_metricas(ruta, token, claves[:mitad])
+        derecha = await _consultar_metricas(ruta, token, claves[mitad:])
+        return {**izquierda, **derecha}
     metricas = {}
     for m in res.get("data", []):
-        valores = m.get("values") or [{}]
-        metricas[m.get("name")] = valores[-1].get("value")
+        valores = m.get("values") or []
+        if m.get("name") in claves and valores and valores[-1].get("value") is not None:
+            metricas[m["name"]] = valores[-1]["value"]
     return metricas
+
+
+async def _metricas_reel(reel_id: str, token: str) -> dict:
+    if not re.fullmatch(r"[0-9]+", reel_id):
+        raise ValueError("El ID del Reel debe ser numérico.")
+    ruta = f"{reel_id}/video_insights"
+    metricas = await _consultar_metricas(ruta, token, METRICAS_REEL)
+    # Las métricas opcionales se aíslan para que no bloqueen las reproducciones.
+    opcionales = ["post_impressions_unique"]
+    if "fb_reels_total_plays" not in metricas:
+        opcionales += ["total_video_views"]
+    metricas.update(await _consultar_metricas(ruta, token, opcionales))
+    if "fb_reels_total_plays" not in metricas or "post_impressions_unique" not in metricas:
+        nuevas = await _consultar_metricas(ruta, token, METRICAS_MEDIA_REEL)
+        faltantes = [k for k in METRICAS_MEDIA_REEL if k not in nuevas]
+        if faltantes:
+            # Algunos objetos admiten métricas de publicación en /insights.
+            # No inventar IDs de posts: se prueba únicamente el ID real del Reel.
+            try:
+                nuevas.update(await _consultar_metricas(f"{reel_id}/insights", token, faltantes))
+            except ErrorFacebook as e:
+                if "error 100:" not in str(e):
+                    raise
+        metricas.update(nuevas)
+    return metricas
+
+
+def _valor_metrica(m: dict, clave: str, formato=str) -> str:
+    if clave not in m or m[clave] is None:
+        return "N/D"
+    return formato(m[clave])
+
+
+def _clave_vistas(m: dict) -> str | None:
+    return next((k for k in ("fb_reels_total_plays", "post_media_view",
+                             "blue_reels_play_count", "total_video_views")
+                 if k in m and m[k] is not None), None)
+
+
+def _resumen_vistas(m: dict) -> str:
+    clave = _clave_vistas(m)
+    etiquetas = {"fb_reels_total_plays": "reproducciones totales",
+                 "post_media_view": "visualizaciones de contenido",
+                 "blue_reels_play_count": "reproducciones sin repeticiones",
+                 "total_video_views": "vistas de 3 s"}
+    return f"{m[clave]} {etiquetas[clave]}" if clave else "reproducciones N/D"
+
+
+def _resumen_audiencia(m: dict) -> str:
+    if "post_impressions_unique" in m:
+        return f"{m['post_impressions_unique']} personas alcanzadas"
+    if "post_total_media_view_unique" in m:
+        return f"{m['post_total_media_view_unique']} espectadores únicos"
+    return "alcance N/D"
 
 
 def _texto_metricas(m: dict) -> list[str]:
     if not m:
-        return ["  (Meta todavía no tiene estadísticas para este reel)"]
+        return ["  (Meta no devolvió métricas compatibles o disponibles; no equivale a cero)"]
     filas = [
         ("Reproducciones (sin repeticiones)", "blue_reels_play_count", str),
         ("Reproducciones totales", "fb_reels_total_plays", str),
         ("Repeticiones", "fb_reels_replay_count", str),
-        ("Personas alcanzadas", "post_impressions_unique", str),
+        ("Personas alcanzadas (métrica histórica)", "post_impressions_unique", str),
+        ("Visualizaciones de contenido", "post_media_view", str),
+        ("Espectadores únicos", "post_total_media_view_unique", str),
+        ("Vistas de al menos 3 segundos", "total_video_views", str),
         ("Tiempo medio visto", "post_video_avg_time_watched", _segundos),
         ("Tiempo total visto", "post_video_view_time", lambda v: f"{_num(v) / 3_600_000:.1f} h"),
         ("Seguidores ganados", "post_video_followers", str),
@@ -1138,25 +1205,31 @@ async def resumen_reels(limite: int = 10, pagina: Pagina = "tocoa",
                 return r, str(e)
 
     filas = await asyncio.gather(*(con_metricas(r) for r in reels))
-    clave = {"reproducciones": "fb_reels_total_plays", "alcance": "post_impressions_unique",
-             "tiempo_visto": "post_video_view_time"}.get(ordenar_por)
+    # No mezclar definiciones diferentes en un ranking de reproducciones o alcance.
+    candidatos = {"reproducciones": ("fb_reels_total_plays", "post_media_view",
+                                    "blue_reels_play_count", "total_video_views"),
+                  "alcance": ("post_impressions_unique", "post_total_media_view_unique"),
+                  "tiempo_visto": ("post_video_view_time",)}.get(ordenar_por, ())
+    clave = next((k for k in candidatos if any(isinstance(m, dict) and k in m
+                                               for _, m in filas)), None)
     if clave:
-        filas.sort(key=lambda f: _num(f[1].get(clave)) if isinstance(f[1], dict) else -1, reverse=True)
-    lineas = [f"{len(filas)} Reel(s) de {nombre}" + (f", ordenados por {ordenar_por}" if clave else "") + ":"]
+        filas.sort(key=lambda f: _num(f[1][clave]) if isinstance(f[1], dict)
+                   and clave in f[1] else -1, reverse=True)
+    lineas = [f"{len(filas)} Reel(s) de {nombre}" +
+              (f", ordenados por {clave} (N/D al final)" if clave else "") + ":"]
     for r, m in filas:
         lineas.append(f"- {_cabecera_reel(r)}")
         if isinstance(m, str):
             lineas.append(f"  No pude leer estadísticas: {m}")
         elif not m:
-            lineas.append("  (sin estadísticas todavía)")
+            lineas.append("  (Meta no devolvió métricas compatibles o disponibles; no equivale a cero)")
         else:
             lineas.append(
-                f"  {_num(m.get('fb_reels_total_plays'))} reproducciones · "
-                f"{_num(m.get('post_impressions_unique'))} personas · "
-                f"{_segundos(m.get('post_video_avg_time_watched'))} de media · "
-                f"{_num(m.get('post_video_likes_by_reaction_type'))} reacciones · "
-                f"{_num(m.get('post_video_social_actions'))} coment.+compart. · "
-                f"{_num(m.get('post_video_followers'))} seguidores"
+                f"  {_resumen_vistas(m)} · {_resumen_audiencia(m)} · "
+                f"{_valor_metrica(m, 'post_video_avg_time_watched', _segundos)} de media · "
+                f"{_valor_metrica(m, 'post_video_likes_by_reaction_type', _num)} reacciones · "
+                f"{_valor_metrica(m, 'post_video_social_actions', _num)} coment.+compart. · "
+                f"{_valor_metrica(m, 'post_video_followers')} seguidores"
             )
     return "\n".join(lineas)
 
