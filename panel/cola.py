@@ -17,7 +17,7 @@ from datetime import date, time, timedelta
 from urllib.parse import urlsplit, urlunsplit
 
 from . import precios
-from .chats import CLASES, Chats
+from .chats import AREAS, CLASES, Chats
 from .datos import DIAS_LARGOS, PAGINAS, Almacen, Conflicto, desde_iso, iso
 from .pedidos import TIPOS
 
@@ -28,7 +28,7 @@ ROLES = {  # rol: (nombre, tipo de tarea, qué hace)
     "critico": ("Crítico", "criticar", "Busca errores antes de que te llegue a vos."),
     "video": ("Video", "video", "Arma un video corto con la foto y el texto ya revisados. Es un programa, no una IA."),
     "analista": ("Analista", "analizar", "Los lunes mira qué aprobaste, corregiste y rechazaste, y saca reglas."),
-    "atencion": ("Atención", "atender", "Lee los chats de WhatsApp: encuentra pedidos y qué se puede mejorar. No contesta."),
+    "atencion": ("Atención", "atender", "Lee los chats de WhatsApp: primero aprende cómo trabajan y después propone. No contesta."),
 }
 OPCIONALES = ("video", "analista", "atencion")  # sin dirección no se les crea trabajo; el resto sigue igual
 NOMBRE_TIPO = {"investigar": "Investigar", "escribir": "Escribir", "imagen": "Hacer imagen", "criticar": "Revisar",
@@ -41,7 +41,7 @@ ESPERA_VIDEO = timedelta(hours=8)         # su programa pasa pocas veces al día
 MAX_INTENTOS = 2
 MAX_VUELTAS = 2                           # correcciones pedidas por el crítico; después decide la persona
 MEMORIA = timedelta(days=90)
-MAX_LECTURAS = 20                         # tandas de chats al día
+MAX_LECTURAS = 60                         # tandas de chats al día
 MAX_FRASE = 60                            # lo que se alcanza a leer en unos segundos de video
 DECISIONES_MINIMAS = 8                    # con menos, cualquier «aprendizaje» es casualidad
 MIRAR = timedelta(days=28)
@@ -264,7 +264,7 @@ class Cola:
         lectura = self.chats.lectura(lote)
         return {"hoy": f"{DIAS_LARGOS[ahora.weekday()]} {ahora:%Y-%m-%d, %H:%M}",
                 "datos_por_tipo_de_pedido": {k: {c.clave: c.nombre for c in v[2]} for k, v in TIPOS.items()},
-                "clases_de_idea": CLASES, "chats": lectura["chats"], "fotos_chats": lectura["fotos"], **self.chats.ideas_para_agente()}
+                "clases_de_idea": CLASES, "areas_de_costumbre": AREAS, "chats": lectura["chats"], "fotos_chats": lectura["fotos"], **self.chats.ideas_para_agente()}
 
     def _encargo(self, cx, t) -> dict:
         """Todo lo que el agente necesita saber, leído en el momento."""
@@ -437,13 +437,13 @@ class Cola:
                 self._crear_escribir(cx, t["dia"])
         return f"Entregado: {nuevos} nuevos, {repetidos} repetidos que no se guardaron."
 
-    def entregar_lectura(self, rol: str, tarea_id: int, chats: list[dict], ideas: list[dict]) -> str:
+    def entregar_lectura(self, rol: str, tarea_id: int, chats: list[dict], ideas: list[dict], costumbres: list[dict] = ()) -> str:
         with self.a.tx() as cx:
             t = self._abrir(cx, rol, tarea_id)
             if not t:
                 return "Ya estaba entregada."
             # Van en dos bases: primero se guarda la lectura, que repetida no hace nada, y después se cierra la tarea.
-            r = self.chats.guardar_lectura(t["id"], json.loads(t["entrada"])["lote"], chats, ideas)
+            r = self.chats.guardar_lectura(t["id"], json.loads(t["entrada"])["lote"], chats, ideas, costumbres)
             self._cerrar(cx, t, rol, f"{len(chats)} chats leídos")
         return r
 

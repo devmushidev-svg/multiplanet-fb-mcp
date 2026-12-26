@@ -125,12 +125,17 @@ función que mande mensajes.** Hasta ahora está probado solo con chats inventad
 |---|---|
 | Chats | Quién espera respuesta, los pedidos que encontró el agente y los demás chats |
 | Un chat | Textos y fotos. De ahí se anota el pedido con los datos y las fotos ya puestos |
-| Aprendido | Cuánto tardan en contestar, qué piden, quién preguntó y no siguió, e ideas para guardar o descartar |
+| Aprendido | Cómo trabajan (se confirma o se corrige), cuánto tardan en contestar, qué piden y las ideas |
 
-- El agente de **Atención** propone pedidos e ideas; una persona los confirma. No recibe el nombre ni el teléfono del contacto,
-  y los números de 9 cifras o más van tapados. Sí ve lo que el cliente escribe y las fotos completas.
-- De documentos y notas de voz queda solo que llegaron. No se leen.
-- Los mensajes se borran al año y las fotos a los 90 días. En **Conexión** se puede borrar todo.
+- **Primero aprende y después propone.** Lee todo el historial y anota cómo trabajan. El servidor rechaza cualquier pedido o idea
+  del agente hasta que termine y el dueño toque «Ya puede proponer». Después repasa los últimos 14 días con lo ya aprendido.
+- Lo que propone el agente de **Atención** lo confirma una persona. No recibe el nombre ni el teléfono del contacto,
+  y los números de 9 cifras o más van tapados. Sí ve lo que el cliente escribe, las fotos y lo que dicen los documentos.
+- **Documentos:** lee PDF, Word, Excel, PowerPoint y texto (hasta 12 MB, primeras 15 páginas; al agente le llegan 3,000 letras). De un
+  PDF escaneado, la primera página. Se guarda el texto, no el archivo. Las notas de voz no se escuchan.
+- **Aprendido → Descargar todo el historial** da un zip con los chats y lo aprendido, sin el nombre ni el teléfono de los contactos.
+  Trae conversaciones de clientes: nunca va en este repositorio.
+- Los mensajes se borran al año; las fotos y el texto de los documentos, a los 90 días. En **Conexión** se puede borrar todo.
 - Los avisos llegan a `/whatsapp/aviso`: responde 404 si no hay conexión y rechaza lo que no venga firmado.
 - La llave queda en `chats.db`, en el servidor, y no se vuelve a mostrar. No va en variables ni en el repositorio.
 
@@ -182,7 +187,7 @@ investigar → escribir (una por página) → hacer imagen → revisar → **Por
 | Crítico | Decir si pasa o qué corregir |
 | Video | Una vez al día, armar con Remotion el video de una de las dos páginas |
 | Analista | Los lunes, proponer reglas según lo que se aprobó, corrigió o rechazó |
-| Atención | Leer los chats nuevos de WhatsApp y proponer pedidos e ideas. No contesta |
+| Atención | Leer los chats de WhatsApp, anotar cómo trabajan y, con permiso del dueño, proponer pedidos e ideas. No contesta |
 
 En **Agentes** está, para cada uno, el encargo listo para copiar en su tarea programada y la hora sugerida.
 

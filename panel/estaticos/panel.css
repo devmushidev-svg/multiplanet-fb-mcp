@@ -562,6 +562,15 @@ meter::-moz-meter-bar { background: var(--mango); border-radius: 7px; }
 .elegir-fotos input { position: absolute; z-index: 1; top: .5rem; left: .5rem; width: 26px; height: 26px; margin: 0; accent-color: var(--azul); }
 .elegir-fotos img { display: block; width: 116px; height: 116px; object-fit: cover; border-radius: 22px; } .elegir-fotos input:not(:checked) + span { opacity: .45; }
 
+.aprendiendo { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 1rem; align-items: center; padding: 1.25rem; border-radius: 30px; background: var(--cielo-suave); }
+.aprendiendo.ya { background: var(--menta-suave); } .aprendiendo .dibujo { width: 96px; height: auto; margin: 0; }
+.aprendiendo h2 { margin: 0 0 .25rem; } .aprendiendo p { margin: 0 0 .5rem; } .aprendiendo meter { margin: .25rem 0 .75rem; } .aprendiendo meter::-webkit-meter-bar { background: #fff; }
+.costumbres { display: grid; gap: .75rem; margin: .5rem 0 1.25rem; } .costumbres li { display: grid; gap: .5rem; align-content: start; padding: 1.125rem; border-radius: 26px; background: var(--nube); }
+.costumbres p { margin: 0; overflow-wrap: anywhere; } .costumbres li > p:first-child { font-weight: 600; } .costumbres .botones { align-items: center; } .costumbres button:not(.principal, .enlace) { background: #fff; }
+.areas { display: grid; gap: .5rem 1rem; align-items: start; }
+.costumbres textarea { background: #fff; }
+.burbujas .dice p { max-height: 16rem; overflow: auto; font-size: .9375rem; }
+
 @media (min-width: 900px) {
   body { background: linear-gradient(var(--arriba), var(--abajo)) fixed; }
   body:not(.fuera) { padding-left: 252px; }
@@ -588,7 +597,7 @@ meter::-moz-meter-bar { background: var(--mango); border-radius: 7px; }
   h1 { font-size: 2.75rem; }
   .hoja { margin-top: 0; padding: 2rem 2.25rem 2.5rem; border-radius: 36px; min-width: 0; }
   .con-barra .hoja { padding-bottom: 8rem; }
-  .de-chats .buscador { max-width: 34rem; } .partes { display: none; } .partes.p-chats { display: flex; } .solo-celular { display: none; } .propuestas, .ideas { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); } .filas-chat { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); } .fila-chat:hover { transform: translateY(-3px); }
+  .de-chats .buscador { max-width: 34rem; } .partes { display: none; } .partes.p-chats { display: flex; } .solo-celular { display: none; } .propuestas, .ideas, .areas { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); } .filas-chat { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); } .fila-chat:hover { transform: translateY(-3px); }
   .titulo > .boton { justify-self: start; min-width: 14rem; margin-top: .375rem; }
   .solo-cel { display: none; }
   .filtros { margin: 0; padding: 0; flex-wrap: wrap; }

@@ -115,7 +115,7 @@ def cargar_pedidos(p: Pedidos) -> bool:
 
 
 def cargar_chats(c: Chats) -> bool:
-    """Chats inventados en dos líneas, ya leídos por el agente, para probar las pantallas (los pide probar.sh)."""
+    """Chats inventados en dos líneas, con el historial ya leído y el agente proponiendo, para probar las pantallas (los pide probar.sh)."""
     if c.lineas():
         return False
     ahora, n = c.reloj(), iter(range(1, 10_000))
@@ -131,17 +131,19 @@ def cargar_chats(c: Chats) -> bool:
             m = {"id": id, "timestamp": str(int((ahora - timedelta(minutes=hace)).timestamp())),
                  **({"from": numero} if de == "c" else {"from": propio, "to": numero}),
                  **({"type": "image", "image": {"id": id, "caption": foto[2]}} if foto and foto[0] == "foto" else
-                    {"type": foto[0], foto[0]: {"filename": foto[1]}} if foto else {"type": "text", "text": {"body": que}})}
+                    {"type": foto[0], foto[0]: {"id": id, "filename": foto[1]}} if foto else {"type": "text", "text": {"body": que}})}
             c.recibir({"id": f"evt-{id}", "type": "message.received" if de == "c" else "message.echo",
                        "connection": {"id": f"ejemplo-{linea}"}, "createdAt": iso(ahora),
                        "data": {"message": m, "contacts": [{"profile": {"name": f"{nombre} (ejemplo)"}}]}})
             if foto and foto[0] == "foto":
                 c.guardar_foto(c.por_bajar()["id"], _foto(foto[1]))
+            elif foto and foto[0] == "document":
+                c.guardar_archivo(c.por_bajar(), foto[2].encode())
 
     dia = 1440
     chat(1, 1, "Karla", (52, "c", "Buenas, ¿hacen toppers para pastel?"), (49, "t", "Hola, sí hacemos. ¿Para cuándo lo ocupa?"),
          (44, "c", ("foto", "flores", "Así como este pero que diga Valentina, 6 años")), (43, "c", "Para mañana a las 3 de la tarde"))
-    chat(1, 2, "Oscar", (130, "c", ("document", "tarea-ciencias.pdf")), (129, "c", "Me imprime eso a color, 2 copias, y cuánto sería?"))
+    chat(1, 2, "Oscar", (130, "c", ("document", "tarea-ciencias.txt", "Tarea de ciencias\nEl ciclo del agua\nEvaporación, condensación y lluvia.")), (129, "c", "Me imprime eso a color, 2 copias, y cuánto sería?"))
     chat(2, 3, "Daniela", (18, "c", "Hola, tienen arreglos de globos para hoy?"))
     chat(1, 4, "Don Beto", (300, "c", "Cuánto vale la impresión a color"), (212, "t", "Buenas, ¿tamaño carta?"), (210, "c", "Sí"),
          (150, "t", "Le mando la lista de precios"), (149, "c", "Ok muchas gracias 🙏"))
@@ -174,7 +176,13 @@ def cargar_chats(c: Chats) -> bool:
         {"clase": "venta", "titulo": "Mostrar los globos con precio desde el principio",
          "detalle": "Mandan una foto, se les pregunta la fecha y ya no siguen. Una foto propia con «desde [precio]» ayuda a que decidan.",
          "chats": [quien[x] for x in ("Lucía", "Daniela")]}]
-    c.guardar_lectura(1, lote, leidos, ideas)
+    c.ajustar(propone=iso(ahora))
+    c.guardar_lectura(1, lote, leidos, ideas, [
+        {"area": "pedidos", "texto": "Antes de aceptar un pedido preguntan para cuándo es.", "chats": [quien[x] for x in ("Karla", "Lucía")]},
+        {"area": "precios", "texto": "El precio de la copia no lo dan de una vez: primero preguntan tamaño o cantidad.",
+         "chats": [quien[x] for x in ("Don Beto", "Josué")]},
+        {"area": "documentos", "texto": "Piden los datos por el chat, arman el documento y avisan cuando ya se puede pasar.", "chats": [quien["Iris"]]}])
+    c.decidir_costumbre(c.costumbres()[0]["id"], "confirmada")
     return True
 
 

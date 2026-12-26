@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
+from pathlib import Path
 
+from starlette.background import BackgroundTask
 from starlette.requests import Request
 from starlette.responses import FileResponse
 
@@ -16,6 +19,8 @@ from .web import Sitio, ir, pagina
 AVISOS = {
     "ya": ("bien", "Listo: ya no espera respuesta."), "descartado": ("bien", "Listo: no era un pedido."),
     "guardada": ("bien", "Idea guardada."), "descartada": ("bien", "Quitada. El agente no la vuelve a proponer."),
+    "confirmada": ("bien", "Anotado."), "quitada": ("bien", "Quitado. El agente no lo vuelve a anotar."),
+    "propone": ("bien", "Listo: desde ahora también propone pedidos e ideas."), "aprende": ("bien", "Listo: vuelve a solo aprender."),
     "conectado": ("bien", "Conectado. Los mensajes nuevos empiezan a llegar."),
     "desconectado": ("bien", "Desconectado. Lo que ya estaba guardado sigue aquí."), "borrado": ("bien", "Borrado."),
 }
@@ -59,9 +64,34 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats) ->
     async def chats_aprendido(request: Request, sesion, form=None):
         if form is None:
             return pagina(ver.aprendido(sesion, aviso_de(request)))
-        estado = str(form.get("estado", ""))
+        que, estado = form.get("que"), str(form.get("estado", ""))
+        try:
+            if que == "proponer":
+                chats.empezar_a_proponer()
+                return ir("/panel/chats/aprendido", "propone")
+            if que == "aprender":
+                chats.ajustar(propone=None)
+                return ir("/panel/chats/aprendido", "aprende")
+            if que == "costumbre":
+                chats.decidir_costumbre(numero(form, "costumbre"), estado, str(form.get("texto", "")))
+                return ir("/panel/chats/aprendido", estado)
+        except Conflicto as e:
+            return pagina(ver.aprendido(sesion, ("error", str(e))), 409)
         chats.decidir_idea(numero(form, "idea"), estado)
         return ir("/panel/chats/aprendido", estado)
+
+    @ruta("/panel/chats/historial.zip", ["GET"])
+    async def chats_historial(request, sesion):
+        with tempfile.NamedTemporaryFile(dir=chats.fotos.parent, prefix="historial-", suffix=".zip", delete=False) as f:
+            archivo = Path(f.name)
+        borrar = BackgroundTask(archivo.unlink, missing_ok=True)
+        try:
+            await asyncio.to_thread(chats.exportar, archivo)
+        except BaseException:
+            archivo.unlink(missing_ok=True)
+            raise
+        return FileResponse(archivo, media_type="application/zip", filename="historial-whatsapp.zip", background=borrar,
+                            headers={"Cache-Control": "no-store"})
 
     @ruta("/panel/chats/conexion", ["GET", "POST"])
     async def chats_conexion(request: Request, sesion, form=None):

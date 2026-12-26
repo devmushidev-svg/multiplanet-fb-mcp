@@ -1,4 +1,4 @@
-"""Recibe lo que pasa en WhatsApp y mantiene viva la conexión: fotos por bajar, historial pendiente y avisos apagados.
+"""Recibe lo que pasa en WhatsApp y mantiene viva la conexión: fotos y documentos por bajar, historial pendiente y avisos apagados.
 
 La dirección /whatsapp/aviso es pública porque la llama WAIA Connect. Solo acepta avisos firmados y recientes.
 """
@@ -27,7 +27,7 @@ _log = logging.getLogger("fbmcp.chats")
 class Escucha:
     def __init__(self, chats: Chats, enlace: str, crear: Callable[[str], Waia] = Waia):
         self.c, self.url, self.crear = chats, enlace + CAMINO, crear
-        self._hay_fotos, self._recibiendo = asyncio.Event(), asyncio.Semaphore(4)
+        self._hay_archivos, self._recibiendo = asyncio.Event(), asyncio.Semaphore(4)
 
     def _waia(self) -> Waia | None:
         llave = self.c.ajuste("llave")
@@ -92,17 +92,17 @@ class Escucha:
             if isinstance(sobre, dict):
                 # Solo se contesta «recibido» con todo ya guardado: si algo falla aquí, WAIA lo vuelve a mandar.
                 await asyncio.to_thread(self.c.recibir, sobre)
-        self._hay_fotos.set()
+        self._hay_archivos.set()
         return PlainTextResponse("ok")
 
     # -- en segundo plano ------------------------------------------------------------------
 
-    async def bajar_fotos(self) -> int:
+    async def bajar_archivos(self) -> int:
         """Los archivos vencen a los pocos días: se bajan apenas llegan."""
         w, n = self._waia(), 0
         while w and (x := await asyncio.to_thread(self.c.por_bajar)):
             try:
-                await asyncio.to_thread(self.c.guardar_foto, x["id"], await w.archivo(x["archivo_id"]))
+                await asyncio.to_thread(self.c.guardar_archivo, x, await w.archivo(x["archivo_id"]))
                 n += 1
             except Falla as e:
                 await asyncio.to_thread(self.c.no_bajo, x["id"], e.codigo in (404, 410, 413))
@@ -142,11 +142,11 @@ class Escucha:
                 if time.monotonic() >= proxima:
                     proxima = time.monotonic() + REVISAR_CADA
                     await self.revisar()
-                self._hay_fotos.clear()
-                await self.bajar_fotos()
+                self._hay_archivos.clear()
+                await self.bajar_archivos()
             except Exception:
                 _log.exception("chats: falló una vuelta")
             try:
-                await asyncio.wait_for(self._hay_fotos.wait(), 60)
+                await asyncio.wait_for(self._hay_archivos.wait(), 60)
             except asyncio.TimeoutError:
                 pass

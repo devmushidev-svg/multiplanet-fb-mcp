@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from .chats import CLASES, NOMBRE_TIPO, TEMAS, Chats
+from .chats import AREAS, CLASES, NOMBRE_TIPO, TEMAS, Chats
 from .datos import desde_iso, hora_12
 from .html import Html, h
-from .marco import Marco, csrf, dibujo, icono, nota, oculto, vacio
+from .marco import Marco, csrf, dibujo, icono, nota, oculto, url, vacio
 from .pedidos import TIPOS, mostrar_telefono
 
 TONOS = 6
@@ -130,10 +130,14 @@ class VistasChats:
             foto = m["foto"] and h("a", h("img", src=f"/panel/chats/foto/{m['foto']}?m=1", alt="Foto del chat", loading="lazy"),
                                    href=f"/panel/chats/foto/{m['foto']}", target="_blank")
             que = NOMBRE_TIPO.get(m["tipo"], "Mensaje")
+            if m["tipo"] == "document":
+                que += f" de {m['paginas']} {'página' if m['paginas'] == 1 else 'páginas'}" if m["paginas"] else {
+                    "pendiente": ", bajando", "perdida": " que no se pudo leer"}.get(m["archivo"], "")
             if m["tipo"] == "image" and not foto:
                 que = {"pendiente": "Foto, bajando…", "borrada": "Foto (se borró a los 90 días)"}.get(m["archivo"], "Foto que no se pudo bajar")
             dentro = [m["anuncio"] and h("p", f"Vino por el anuncio «{m['anuncio']}»", class_="aparte"), foto,
-                      m["tipo"] != "text" and not foto and h("p", que, m["nombre_archivo"] and f": {m['nombre_archivo']}", class_="aparte"),
+                      (m["tipo"] == "document" or m["tipo"] != "text" and not foto) and h("p", que, m["nombre_archivo"] and f": {m['nombre_archivo']}", class_="aparte"),
+                      m["contenido"] and h("details", h("summary", "Lo que dice"), h("p", m["contenido"][:3000]), class_="dice"),
                       m["texto"] and h("p", m["texto"])]
         return h("li", dentro, h("small", hora, bool(m["editado"] and not m["borrado"]) and " · editado"), class_="mio" if m["mio"] else "suyo")
 
@@ -171,6 +175,45 @@ class VistasChats:
                  h("div", x["estado"] == "nueva" and boton("Guardar", "guardada", "principal"),
                    boton("No sirve" if x["estado"] == "nueva" else "Quitar", "descartada"), class_="botones"), class_="idea")
 
+    def _accion(self, sesion, texto, clase=None, **campos) -> Html:
+        return h("form", csrf(sesion), oculto(**campos), h("button", texto, class_=clase), method="post", action="/panel/chats/aprendido",
+                 data_una_vez=True)
+
+    def _costumbre(self, sesion, x: dict) -> Html:
+        n = len(x["chats"])
+        confirmada = x["estado"] == "confirmada"
+        return h("li", h("p", x["texto"]),
+                 h("p", confirmada and h("span", "Confirmado", class_="et listo"), h("small", f"Se vio en {n} {'chat' if n == 1 else 'chats'}"), class_="marcas"),
+                 h("div", not confirmada and self._accion(sesion, "Así es", None, que="costumbre", costumbre=x["id"], estado="confirmada"),
+                   self._accion(sesion, "No es así", "enlace", que="costumbre", costumbre=x["id"], estado="quitada"), class_="botones"),
+                 h("details", h("summary", "Corregir"), h(
+                     "form", csrf(sesion), oculto(que="costumbre", costumbre=x["id"], estado="confirmada"),
+                     h("label", "Cómo es de verdad", h("textarea", x["texto"], name="texto", rows=3, maxlength=400, required=True)),
+                     h("button", "Guardar", class_="principal"), method="post", action="/panel/chats/aprendido", class_="ficha", data_una_vez=True)))
+
+    def _progreso(self, sesion) -> Html | None:
+        """Mientras aprende: por dónde va y qué falta para que pueda proponer."""
+        a = self.c.aprendizaje()
+        if self.c.propone():
+            return None
+        if a["listo"]:
+            return h("section", dibujo("bien"), h("div", h("h2", "Ya leyó todo el historial"),
+                     h("p", "Revisá si entendió bien cómo trabajan. Cuando estés conforme, dale permiso de proponer pedidos e ideas."),
+                     self._accion(sesion, "Ya puede proponer", "principal", que="proponer")), class_="aprendiendo ya")
+        dice = ("Todavía están llegando los chats viejos." if a["llegando"] else f"Va por {a['leidos']} de {a['total']} mensajes." if self.con_agente
+                else "El agente que lee los chats funciona con el panel completo.")
+        return h("section", h("img", src=url("atencion.webp"), alt="", width=160, height=160, class_="dibujo"),
+                 h("div", h("h2", "Primero está aprendiendo"),
+                   h("p", dice, " Hasta que lea todo el historial no propone pedidos ni ideas."),
+                   h("meter", f"{a['leidos']} de {a['total']}", min=0, max=max(a["total"], 1), value=a["leidos"], aria_label="Mensajes leídos"),
+                   self.con_agente and h("p", h("a", "Ver el agente", href="/panel/agentes#atencion"))), class_="aprendiendo")
+
+    def _asi_trabajan(self, sesion) -> Html | None:
+        todas = self.c.costumbres()
+        return h("section", h("h2", "Así entendí que trabajan", h("small", len(todas))), h("div", (
+            h("div", h("h3", nombre), h("ul", (self._costumbre(sesion, x) for x in todas if x["area"] == area), class_="costumbres"))
+            for area, nombre in AREAS.items() if any(x["area"] == area for x in todas)), class_="areas")) if todas else None
+
     def aprendido(self, sesion, aviso=None) -> Html:
         n, temas = self.c.numeros(), self.c.temas()
         nuevas, guardadas = self.c.ideas("nueva"), self.c.ideas("guardada")
@@ -183,17 +226,23 @@ class VistasChats:
                             h("a", "Conectar WhatsApp", href="/panel/chats/conexion", class_="boton principal"), dibujo="regla")]
         else:
             cuerpo = [
+                self._progreso(sesion), self._asi_trabajan(sesion),
                 h("dl", h("div", h("dd", _espera(n["respuesta"]) if n["respuesta"] is not None else "—"), h("dt", "tardan normalmente en contestar, de 7 a. m. a 6 p. m.")),
                   h("div", h("dd", n["clientes"]), h("dt", "clientes escribieron en 30 días")),
                   h("div", h("dd", self.c.se_enfriaron()), h("dt", "preguntaron y no siguieron")),
-                  h("div", h("dd", n["fotos"]), h("dt", "fotos guardadas")), class_="cifras"),
-                falta and h("p", falta, self.con_agente and h("a", "Ver el agente", href="/panel/agentes#atencion"), class_="tenue"),
+                  h("div", h("dd", n["fotos"]), h("dt", "fotos y ", n["documentos"], " documento guardados" if n["documentos"] == 1 else " documentos guardados")), class_="cifras"),
+                falta and self.c.propone() and h("p", falta, self.con_agente and h("a", "Ver el agente", href="/panel/agentes#atencion"), class_="tenue"),
                 h("section", h("h2", "Ideas nuevas", h("small", len(nuevas))), h("div", (self._idea(sesion, x) for x in nuevas), class_="ideas"))
                 if nuevas else None,
                 temas and h("section", h("h2", "Qué piden"), h("p", "Clientes distintos en 90 días.", class_="tenue"), h("ul", (
                     h("li", h("span", TEMAS.get(t, t)), h("meter", str(x), min=0, max=mayor, value=x), h("b", x)) for t, x in temas), class_="barras")),
                 guardadas and h("section", h("h2", "Las que guardaste", h("small", len(guardadas))),
-                                h("div", (self._idea(sesion, x) for x in guardadas), class_="ideas"))]
+                                h("div", (self._idea(sesion, x) for x in guardadas), class_="ideas")),
+                h("details", h("summary", "Descargar o volver a aprender"),
+                  h("p", h("a", "Descargar todo el historial", href="/panel/chats/historial.zip", class_="boton", download=True)),
+                  h("p", "Trae los chats, las fotos, lo que dicen los documentos y cómo trabajan, sin los nombres ni teléfonos de los contactos. "
+                         "Guardalo solo para vos: lo que escribió cada cliente va adentro.", class_="tenue"),
+                  self.c.propone() and self._accion(sesion, "Que vuelva a solo aprender", None, que="aprender"), class_="mas")]
         return self.m.pagina("aprendido", "Lo aprendido", *cuerpo, sesion=sesion, aviso=aviso, adorno="regla", clase="de-aprendido")
 
     # -- la conexión -----------------------------------------------------------------------
@@ -233,12 +282,14 @@ class VistasChats:
                             f"La prueba de WAIA Connect está por terminar{f' ({cuenta} días)' if cuenta != 'por vencer' else ''}.")]
         return self.m.pagina(
             "conexion", "Conexión de WhatsApp", estado or [h("section", h("h2", "Cómo se conecta"), pasos), h("section", pegar)],
+            h("section", h("h2", "Qué hace primero"), h("p", "Lee todo el historial y anota cómo trabajan. No propone nada hasta terminar y hasta "
+              "que vos le des permiso en Aprendido.")),
             h("section", h("h2", "Quién ve los mensajes"), h("ul",
               h("li", "En este panel, solo vos. Tu equipo no ve esta parte."),
               h("li", "Los mensajes pasan por WAIA Connect, la empresa que hace la conexión con WhatsApp."),
-              h("li", "La IA que uses como agente de atención lee los textos y las fotos, incluida la de una cédula si alguien la manda. "
-                      "No le llegan el nombre ni el teléfono del contacto, pero sí lo que el cliente escriba. Los números de 9 cifras o más van tapados."),
-              h("li", "Las fotos se borran a los 90 días y los mensajes al año. De documentos y notas de voz solo queda que llegaron."),
+              h("li", "La IA que uses como agente de atención lee los textos, las fotos y los documentos, incluida una cédula si alguien la manda. "
+                      "No le llegan el nombre ni el teléfono del contacto, pero sí lo que el cliente escriba y lo que diga el documento. Los números de 9 cifras o más van tapados."),
+              h("li", "Las fotos y el texto de los documentos se borran a los 90 días; los mensajes, al año. Las notas de voz no se escuchan."),
               h("li", "Desde aquí no sale ningún mensaje. Contestar sigue siendo en tu WhatsApp."), class_="lista-simple")),
             h("section", h("h2", "Para que WhatsApp no te bloquee"), h("ul",
               h("li", "Empezá con la línea que menos te dolería perder y esperá unas semanas antes de conectar la otra."),

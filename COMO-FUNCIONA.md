@@ -19,7 +19,7 @@ Tiene tres partes: las publicaciones que preparan los agentes, los pedidos de lo
 4. Crítico: busca errores. Puede devolver el trabajo hasta 2 veces.
 5. Video: una vez al día arma con Remotion un video vertical corto. Es un programa, no una IA.
 6. Analista: los lunes mira qué aprobé, corregí o rechacé, y propone reglas para mejorar.
-7. Atención: lee los chats nuevos de WhatsApp, encuentra pedidos y propone qué mejorar. No contesta.
+7. Atención: lee los chats de WhatsApp. Primero aprende cómo trabajamos y después propone. No contesta.
 
 **El orden de cada día.** A las 4:50 a. m. el servidor crea las tareas: investigar → escribir → imagen → crítica →
 «Por aprobar». Si un agente falla o tarda más de 2 horas, el resto sigue y queda anotado. Se enciende y se apaga con el
@@ -40,7 +40,9 @@ páginas de un PDF y saca el precio. Cada empleado entra con su usuario: ve pedi
 **Los chats de WhatsApp.** Con WAIA Connect, que usa la función oficial de WhatsApp Business, llegan al panel los textos y las
 fotos de cada línea. Se ve quién espera respuesta, qué piden, cuánto se tarda en contestar y quién preguntó y no siguió. Los
 pedidos que encuentra el agente los confirma una persona. Nada se contesta solo. Solo los ve el dueño del panel, pero los mensajes
-pasan por WAIA y por la IA que los lee. No se leen documentos ni notas de voz.
+pasan por WAIA y por la IA que los lee. Lee textos, fotos y documentos; las notas de voz no.
+
+Primero lee todo el historial y anota cómo trabajamos. No propone nada hasta terminar y hasta que el dueño le dé permiso.
 
 **Lo que todavía no hace.**
 

@@ -7,6 +7,7 @@ import io
 import json
 import re
 import time
+import zipfile
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -17,7 +18,7 @@ from starlette.applications import Starlette
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
-from panel import demo
+from panel import demo, documentos
 from panel.chats import Chats, es_despedida, tapar
 from panel.datos import Conflicto
 from panel.escucha import CAMINO, Escucha
@@ -116,6 +117,7 @@ def test_al_agente_no_le_llegan_datos_personales(chats):
 
 
 def test_la_lectura_es_todo_o_nada(chats):
+    chats.ajustar(propone="1")
     chats.recibir(llega("m1"))
     lote = chats.armar_lectura()
     n = chats.chat(1)["mensajes"][0]["id"]
@@ -171,7 +173,7 @@ def test_con_una_llave_se_arma_todo_y_nunca_manda_mensajes(chats):
         await e.conectar(" wc_prueba_inventada\n")
         chats.recibir(llega("m1", type="image", image={"id": "media1"}))
         await e.revisar()
-        assert await e.bajar_fotos() == 1
+        assert await e.bajar_archivos() == 1
         await e.desconectar()
     asyncio.run(todo())
     assert chats.lineas()[0]["nombre"] == "Tigo" and chats.chat(1)["mensajes"][0]["foto"]
@@ -203,7 +205,7 @@ def recien(id, hace=5, de=CLIENTE, **m):
 
 def test_el_equipo_no_ve_los_chats(equipo, vivos):  # noqa: F811
     vivos.recibir(recien("m1"))
-    for ruta in ("/panel/chats", "/panel/chats/1", "/panel/chats/aprendido", "/panel/chats/conexion", "/panel/pedidos/nuevo?chat=1"):
+    for ruta in ("/panel/chats", "/panel/chats/1", "/panel/chats/aprendido", "/panel/chats/conexion", "/panel/chats/historial.zip", "/panel/pedidos/nuevo?chat=1"):
         r = equipo.get(ruta)
         assert "Cliente Inventado" not in r.text and "toppers" not in r.text
         assert r.status_code == 303 or "nuevo" in ruta
@@ -233,6 +235,7 @@ def test_la_llave_no_se_vuelve_a_mostrar(web, vivos):
 
 def test_del_chat_al_pedido_con_el_agente(web, vivos, caminos):  # noqa: F811
     camino = caminos["atencion"]
+    vivos.ajustar(propone="1")
     assert "No hay tareas" in llamar(web, camino, "tomar_tarea")[1][0]["text"]
     vivos.recibir(recien("m1", 30, type="text", text={"body": "Quiero un topper para mañana"}))
     vivos.recibir(recien("m2", 29, type="image", image={"id": "media2", "caption": "como este"}))
@@ -303,3 +306,142 @@ def test_la_direccion_publica_del_servidor(anonimo, vivos):
     assert anonimo.post(CAMINO, content=cuerpo, headers=cabeceras | {"X-Connect-Signature-256": "sha256=" + "0" * 64}).status_code == 401
     assert anonimo.post(CAMINO, content=cuerpo, headers=cabeceras).status_code == 200
     assert [c["titulo"] for c in vivos.sin_responder()] == ["Cliente Inventado"] and anonimo.get(CAMINO).status_code == 405
+
+
+# -- documentos -----------------------------------------------------------------------------
+
+
+def pdf(texto: str) -> bytes:
+    dentro = f"BT /F1 12 Tf 50 700 Td ({texto}) Tj ET".encode()
+    partes = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+              b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+              b"<</Length %d>>stream\n%s\nendstream" % (len(dentro), dentro), b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    r, donde = b"%PDF-1.4\n", []
+    for i, x in enumerate(partes, 1):
+        donde.append(len(r))
+        r += b"%d 0 obj%s endobj\n" % (i, x)
+    tabla = b"".join(b"%010d 00000 n \n" % x for x in donde)
+    return r + b"xref\n0 6\n0000000000 65535 f \n" + tabla + b"trailer<</Size 6/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" % len(r)
+
+
+def escaneado() -> bytes:
+    b = io.BytesIO()
+    Image.new("RGB", (900, 1200), "white").save(b, "PDF")
+    return b.getvalue()
+
+
+def oficina(**partes) -> bytes:
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+        for nombre, x in partes.items():
+            z.writestr(nombre.replace("__", "/") + ".xml", x)
+    return b.getvalue()
+
+
+def test_lee_los_documentos():
+    assert documentos.leer(pdf("Constancia de trabajo para presentar en el banco")) == {
+        "texto": "Constancia de trabajo para presentar en el banco", "paginas": 1, "foto": None}
+    d = documentos.leer(escaneado())
+    assert d["texto"] == "" and Image.open(io.BytesIO(d["foto"])).size == (900, 1200)
+    word = oficina(word__document="<w:p><w:t>Se\u00f1ores &amp; amigos</w:t></w:p><w:p><w:t>Dos</w:t></w:p>", docProps__app="<Pages>3</Pages>")
+    assert documentos.leer(word) == {"texto": "Señores & amigos\nDos", "paginas": 3, "foto": None}
+    assert documentos.leer(oficina(xl__sharedStrings="<si><t>Cuaderno</t></si><si><t>Lápiz</t></si>"))["texto"] == "Cuaderno\nLápiz"
+    for malo in (b"", b"PK basura", b"%PDF-1.4 roto", b"\xd0\xcf\x11\xe0" + b"\0" * 900, oficina(otra="x")):
+        d = documentos.leer(malo)
+        assert d is None or (d["texto"], d["foto"]) == ("", None)
+    assert len(documentos.leer(oficina(word__document="<w:p>" + "a" * 60_000_000 + "</w:p>"))["texto"]) == documentos.MAX_LETRAS
+
+
+def test_el_documento_llega_al_agente_y_se_borra_con_el_mensaje(chats):
+    def manda(id, nombre, datos):
+        chats.recibir(llega(id, type="document", document={"id": f"media-{id}", "filename": nombre}))
+        chats.guardar_archivo(chats.por_bajar(), datos)
+    manda("m1", "carta.pdf", pdf("Carta para el 0801-1990-12345 de la escuela, con copia al director"))
+    manda("m2", "escaneado.pdf", escaneado())
+    manda("m3", "foto.jpg", jpg())
+    manda("m4", "roto.docx", b"nada\0")
+    chats.recibir(llega("m5", type="document", document={"id": "x", "filename": "programa.exe"}))
+    assert chats.por_bajar() is None  # lo que no se puede leer ni se baja
+    ms = chats.chat(1)["mensajes"]
+    assert [(m["archivo"], bool(m["contenido"]), bool(m["foto"])) for m in ms] == [
+        ("lista", True, False), ("lista", False, True), ("lista", False, True), ("perdida", False, False), ("", False, False)]
+    r = chats.lectura(chats.armar_lectura())
+    assert "Carta para el [número tapado]" in r["chats"][0]["mensajes"][0]["dice_el_documento"] and len(r["fotos"]) == 2
+    assert chats.numeros()["documentos"] == 1
+    chats.recibir(sobre("evt_b", "message.revoked", {"originalMessageId": "m1"}))
+    assert chats.chat(1)["mensajes"][0]["contenido"] == ""
+
+
+# -- primero aprender -----------------------------------------------------------------------
+
+
+def test_se_ven_todas_las_fotos_aunque_no_quepan_en_una_tanda(chats):
+    for i in range(20):
+        chats.recibir(llega(f"m{i}", 100 - i, type="image", image={"id": f"media{i}"}))
+        if i < 19:
+            chats.guardar_foto(chats.por_bajar()["id"], jpg())
+    vistas = []
+    while lote := chats.armar_lectura():
+        vistas += [f["mensaje"] for f in chats.lectura(lote)["fotos"]]
+        chats.guardar_lectura(len(vistas), lote, [{"chat": 1, "tema": "nada", "pidio": "Mandó fotos", "estado": "atendido"}], [])
+    assert len(vistas) == len(set(vistas)) == 19 and chats.cuantos_por_leer() == 1  # la que falta bajar se espera
+
+
+def test_primero_lee_todo_el_historial(chats):
+    hora = str(int((AHORA - timedelta(days=60)).timestamp()))
+    chats.recibir(sobre("evt_h", "history.batch", {"batchId": "b1", "progress": 40, "messages": [
+        {"contact": CLIENTE, "direction": "in", "message": {"id": "h1", "from": CLIENTE, "timestamp": hora, "type": "text", "text": {"body": "Hola"}}}]}))
+    assert chats.armar_lectura() == []  # se espera a que llegue completo
+    chats.recibir(sobre("evt_c", "history.completed", {}))
+    with pytest.raises(Conflicto):
+        chats.empezar_a_proponer()
+    chats.recibir(llega("m1"))
+    lote = chats.armar_lectura()
+    leido = {"chat": 1, "tema": "topper", "pidio": "Un topper", "estado": "atendido"}
+    n = chats.chat(1)["mensajes"][-1]["id"]
+    idea = {"clase": "venta", "titulo": "Una idea", "detalle": "Una idea cualquiera", "chats": [1]}
+    for chat, ideas in (({**leido, "pedido": {"tipo": "topper", "detalle": "Topper", "mensajes": [n]}}, []), (leido, [idea])):
+        with pytest.raises(Conflicto, match="aprendiendo"):
+            chats.guardar_lectura(1, lote, [chat], ideas)
+    assert chats.ideas_para_agente()["modo"] == "aprender" and chats.para_redactor() == {}
+    ve = {"area": "pedidos", "texto": "Preguntan la fecha antes de aceptar.", "chats": [1]}
+    chats.guardar_lectura(1, lote, [leido], [], [ve, {**ve, "texto": "Cobran todo al entregar."}])
+    assert len(chats.sin_responder()) == 1  # mientras aprende tampoco decide que algo ya está atendido
+    una, otra = chats.costumbres()
+    chats.decidir_costumbre(una["id"], "confirmada", "Preguntan la fecha y la hora.")
+    chats.decidir_costumbre(otra["id"], "quitada")
+    chats.empezar_a_proponer()
+    d = chats.ideas_para_agente()
+    assert d["modo"] == "proponer" and d["la_familia_dijo_que_no_es_asi"] == ["Cobran todo al entregar."]
+    assert [(x["texto"], x["confirmada_por_la_familia"]) for x in d["asi_trabajan"]] == [("Preguntan la fecha y la hora.", True)]
+    [r] = chats.lectura(chats.armar_lectura())["chats"]
+    assert [m["n"] for m in r["mensajes"]] == [n]  # lo reciente se repasa; lo viejo no
+    chats.borrar_todo()
+    assert not chats.propone() and chats.costumbres() == []
+
+
+def test_aprender_desde_el_panel_y_el_registro(web, vivos, caminos):  # noqa: F811
+    vivos.recibir(recien("m1", type="text", text={"body": "Mi número es 0801-1990-12345"}))
+    assert "Primero está aprendiendo" in web.get("/panel/chats/aprendido").text
+    assert web.enviar("/panel/chats/aprendido", que="proponer").status_code == 409
+    camino = caminos["atencion"]
+    t = json.loads(llamar(web, camino, "tomar_tarea")[1][0]["text"])
+    assert t["modo"] == "aprender" and "ideas_que_ya_hay" not in t
+    id = t["chats"][0]["chat"]
+    assert llamar(web, camino, "entregar_lectura", tarea_id=t["tarea_id"],
+                  chats=[{"chat": id, "pidio": "Una constancia", "tema": "documento", "estado": "falta_responder"}],
+                  costumbres=[{"area": "documentos", "texto": "Piden la identidad para una constancia.", "chats": [id]}])[0]
+    [x] = vivos.costumbres()
+    r = web.get("/panel/chats/aprendido").text
+    assert "Ya leyó todo el historial" in r and "Piden la identidad" in r
+    web.enviar("/panel/chats/aprendido", que="costumbre", costumbre=x["id"], estado="confirmada", texto="Piden la identidad y una foto.")
+    r = web.get("/panel/chats/historial.zip")
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        todo = "".join(z.read(n).decode() for n in z.namelist() if n.endswith(".txt"))
+    assert "Piden la identidad y una foto." in todo and "[número tapado]" in todo
+    assert not any(y in todo for y in (CLIENTE, "Cliente Inventado", "12345"))
+    assert not list(vivos.fotos.parent.glob("historial-*"))
+    web.enviar("/panel/chats/aprendido", que="proponer")
+    assert vivos.propone() and "Primero está aprendiendo" not in web.get("/panel/chats/aprendido").text
+    web.enviar("/panel/chats/aprendido", que="aprender")
+    assert not vivos.propone()
