@@ -1341,13 +1341,16 @@ async def salud(_: Request):
 # ---------------------------------------------------------------------------
 
 PANEL = None
+PANEL_PUBLICAR = os.environ.get("PANEL_PUBLICAR") == "1"  # lo aprobado en el panel sale en Facebook de verdad
 
 
 async def _publicar_aprobado(pub: dict) -> str:
     """Publica un borrador que una persona aprobó en el panel. Devuelve el ID del post."""
     from panel import Rechazada
-    if not DRY_RUN or not pub["simulado"]:
-        raise Rechazada("Esta versión del panel solo publica en modo simulado.")
+    if bool(pub["simulado"]) != DRY_RUN:
+        raise Rechazada("Esto se aprobó en otro modo: no sale.")
+    if not DRY_RUN and not PANEL_PUBLICAR:
+        raise Rechazada("El panel no tiene encendida la publicación en Facebook (PANEL_PUBLICAR=1).")
     try:
         page_id, token, nombre = _pagina(pub["pagina"])
         if pub["video"]:  # la foto es solo la portada en el panel
@@ -1373,6 +1376,76 @@ async def _publicar_aprobado(pub: dict) -> str:
                 "pagina": nombre, "borrador": pub["borrador_id"], "version": pub["version"],
                 "texto": pub["texto"][:200]})
     return res.get("id")
+
+
+async def _alcance(post_id: str, token: str) -> int | None:
+    """Personas que vieron la publicación. None si Meta no da el dato (no es lo mismo que cero)."""
+    for clave in ("post_total_media_view_unique", "post_impressions_unique"):  # la segunda es la de antes
+        try:
+            valor = (await _consultar_metricas(f"{post_id}/insights", token, [clave])).get(clave)
+        except ErrorFacebook as e:
+            if "error 100:" not in str(e).lower():
+                raise
+            valor = None
+        if isinstance(valor, int):
+            return valor
+    return None
+
+
+def _contar(post: dict, campo: str) -> int | None:
+    return ((post.get(campo) or {}).get("summary") or {}).get("total_count")
+
+
+async def _leer_posts(pagina: str) -> tuple[list[dict], str]:
+    """Las últimas publicaciones de la página con sus números, y qué faltó. Para Resultados: solo lee."""
+    from panel import NoConectada, NoSePudo
+    if pagina not in PAGINAS:
+        raise NoConectada
+    page_id, token, _ = _pagina(pagina)
+    try:
+        res = await _graph("GET", f"{page_id}/posts", params={
+            "fields": "id,message,created_time,permalink_url,full_picture,shares,attachments{target{id}},"
+                      "reactions.limit(0).summary(total_count),comments.limit(0).summary(total_count)",
+            "limit": "40"}, token=token)
+        posts, falta = [], ""
+        for p in res.get("data", []):
+            alcance = None
+            if not falta:
+                try:
+                    alcance = await _alcance(p["id"], token)
+                except SinRespuestaFacebook:
+                    pass  # solo esta se queda sin alcance
+                except ErrorFacebook as e:  # permiso o límite: las demás van a fallar igual
+                    falta = f"no dio cuánta gente las vio. {e}"
+            posts.append({
+                "id": p["id"], "texto": p.get("message") or "", "enlace": p.get("permalink_url") or f"https://www.facebook.com/{p['id']}",
+                "publicado": datetime.strptime(p["created_time"], "%Y-%m-%dT%H:%M:%S%z"), "imagen": p.get("full_picture"),
+                "otros_ids": [str(a["target"]["id"]) for a in (p.get("attachments") or {}).get("data", [])
+                              if (a.get("target") or {}).get("id")],
+                "alcance": alcance, "reacciones": _contar(p, "reactions"), "comentarios": _contar(p, "comments"),
+                "compartidos": (p.get("shares") or {}).get("count", 0)})
+    except ErrorFacebook as e:
+        raise NoSePudo(str(e)) from None
+    return posts, falta
+
+
+async def _bajar_foto(url: str) -> bytes | None:
+    """La foto de una publicación, solo desde los servidores de imágenes de Facebook."""
+    u = httpx.URL(url)
+    if u.scheme != "https" or not u.host.endswith(".fbcdn.net"):
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=20) as cliente, cliente.stream("GET", u) as r:
+            if r.status_code != 200:
+                return None
+            datos = bytearray()
+            async for parte in r.aiter_bytes():
+                datos += parte
+                if len(datos) > 8 * 1024 * 1024:
+                    return None
+            return bytes(datos)
+    except httpx.HTTPError:
+        return None
 
 
 async def crear_borrador_con_imagenes_chat(
@@ -1430,11 +1503,12 @@ if os.environ.get("PANEL_USUARIO") or os.environ.get("PANEL_CLAVE_HASH"):
             # Solo para probar desde otro aparato de la casa, sin HTTPS. Con dominio público se ignora.
             cookie_segura=bool(PUBLIC_HOST) or os.environ.get("PANEL_SIN_HTTPS") != "1",
             con_demo=os.environ.get("PANEL_DEMO", "1") == "1",
+            publicar_de_verdad=PANEL_PUBLICAR, leer_posts=_leer_posts, bajar_foto=_bajar_foto,
         )
     except Exception:  # un problema del panel no debe tumbar las herramientas que ya funcionan
         logging.getLogger("fbmcp.panel").exception("No pude encender el panel; el resto del servidor sigue.")
 
-if PANEL and PANEL.almacen:  # en modo real el panel es solo para pedidos
+if PANEL and PANEL.almacen:  # con Facebook de verdad y sin PANEL_PUBLICAR el panel es solo para pedidos
     mcp.tool(
         meta=META_ARCHIVOS_CHAT,
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),

@@ -86,8 +86,13 @@ Si se filtra, cambiá `MCP_SECRET` en `.env` y reiniciá `fbmcp`.
 En `/panel` hay dos cosas: los **pedidos** que llegan por WhatsApp o al mostrador, y las **publicaciones** que preparan
 los agentes y aprueba una persona.
 
-> **En modo real (`FB_DRY_RUN=0`) el panel enciende solo los pedidos.** Publicaciones y agentes funcionan únicamente
-> en modo simulado (`FB_DRY_RUN=1`): todavía no publican nada de verdad.
+> **Con Facebook de verdad (`FB_DRY_RUN=0`) el panel enciende solo los pedidos.** Con `PANEL_PUBLICAR=1` enciende también
+> publicaciones, agentes y resultados: lo que una persona aprueba sale en la página. Arriba dice «Publica de verdad».
+
+**Resultados.** Cada 3 horas (o con «Actualizar ahora») lee de Facebook las últimas 40 publicaciones de cada página, también
+las que salieron desde ChatGPT: personas alcanzadas, reacciones, comentarios y compartidos. El token necesita
+`pages_read_engagement` y `read_insights`; sin el segundo no llega el alcance y la pantalla lo dice. El redactor y el analista
+reciben las que más y menos gente vio.
 
 ### Probarlo con datos inventados
 
@@ -197,13 +202,14 @@ de empresa ([condiciones](https://www.remotion.dev/license)).
 |---|---|
 | `PANEL_USUARIO` | Usuario del panel |
 | `PANEL_CLAVE_HASH` | Hash de la contraseña, generado con `python -m panel.clave`. Nunca la contraseña |
+| `PANEL_PUBLICAR` | `1` para que lo aprobado en el panel salga en Facebook. Sin esto, en modo real solo hay pedidos |
 | `PANEL_DEMO` | `0` para no cargar los datos de ejemplo. Por defecto se cargan si la base está vacía |
 | `PANEL_SIN_HTTPS` | `1` solo para probar en casa desde otro aparato. Se ignora si hay `PUBLIC_HOST` |
 
 Si falta usuario o hash, el panel queda apagado. Cambiar la contraseña cierra las sesiones abiertas. Tras 5
 intentos fallidos hay que esperar 15 minutos.
 
-Los datos están en `DATA_DIR`: `panel-simulado.db` y `panel-fotos/`. Lo real usará otro archivo (`panel.db`),
+Los datos están en `DATA_DIR`: `panel-simulado.db` y `panel-fotos/`. Lo real usa otro archivo (`panel.db`),
 para que nada aprobado en una prueba salga de verdad. Los pedidos van aparte.
 
 ## Probar sin Facebook (Windows)

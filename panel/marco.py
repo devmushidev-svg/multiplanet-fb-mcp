@@ -101,8 +101,8 @@ def vacio(titulo: str, *sigue, dibujo: str = "bien") -> Html:
 class Marco:
     """`con_publicaciones` es False en modo real, donde por ahora solo funcionan los pedidos."""
 
-    def __init__(self, tz: ZoneInfo, reloj, con_publicaciones: bool, avisos=lambda: {}):
-        self.tz, self.reloj, self.con_publicaciones, self.avisos = tz, reloj, con_publicaciones, avisos
+    def __init__(self, tz: ZoneInfo, reloj, con_publicaciones: bool, avisos=lambda: {}, simulado: bool = True):
+        self.tz, self.reloj, self.con_publicaciones, self.avisos, self.simulado = tz, reloj, con_publicaciones, avisos, simulado
 
     def inicio(self, sesion: dict) -> str:
         return "/panel" if self._todo(sesion) else "/panel/pedidos"
@@ -160,7 +160,9 @@ class Marco:
         enlaces.insert(2 if todo else 1, self._crear(sesion))
         arriba = h("header",
                    h("a", h("span", class_="punto"), "Multiplanet", href=self.inicio(sesion), class_="marca"),
-                   todo and h("span", "Modo de prueba", class_="de-prueba", title="Nada de lo que aprobés sale en Facebook."),
+                   todo and (h("span", "Modo de prueba", class_="de-prueba", title="Nada de lo que aprobés sale en Facebook.")
+                             if self.simulado else
+                             h("span", "Publica de verdad", class_="de-prueba en-vivo", title="Lo que aprobés sale en Facebook.")),
                    h("a", h("span", sesion["usuario"][:1].upper(), class_="inicial"), h("span", "Ajustes", class_="dice"),
                      href="/panel/ajustes", class_="ajustes", aria_label=f"Ajustes de {sesion['usuario']}",
                      aria_current="page" if seccion == "ajustes" else None), class_="arriba")

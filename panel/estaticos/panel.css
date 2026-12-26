@@ -68,6 +68,7 @@ small { font-size: .875rem; color: var(--tenue); font-weight: 400; }
 .punto::after { content: ""; position: absolute; inset: 7px -7px; border: 3px solid var(--coral); border-radius: 50%; transform: rotate(-20deg); clip-path: polygon(0 38%, 100% 38%, 100% 100%, 0 100%); }
 .de-prueba { padding: .1875rem .625rem; border-radius: 1rem; background: #ffffff59; font-size: .8125rem; font-weight: 600; white-space: nowrap; }
 .cielo-noche .de-prueba { background: #ffffff2e; }
+.de-prueba.en-vivo, .cielo-noche .de-prueba.en-vivo { background: var(--tinta); color: #fff; }
 .ajustes { display: flex; align-items: center; min-height: 44px; }
 .ajustes .dice { display: none; }
 .inicial { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: var(--papel); color: var(--tinta); font: 800 1.125rem var(--titulo); }

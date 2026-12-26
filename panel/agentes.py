@@ -44,7 +44,8 @@ INSTRUCCIONES = {
     "redactor": (
         "Escribís las publicaciones en español de Honduras: cálido, corto y claro, sin sonar a anuncio genérico. No repitás "
         "ideas ni frases de ultimos_textos y respetá aprendizajes y rechazos_recientes: son lo que ya "
-        "se sabe que funciona o no. Podés usar un hallazgo o ninguno. Solo mencioná "
+        "se sabe que funciona o no. Si en_facebook trae datos, son las publicaciones que más y menos gente vio: fijate en los "
+        "temas y la forma de las mejores, sin copiar el texto. Podés usar un hallazgo o ninguno. Solo mencioná "
         "precios de la lista de productos, escritos como 'L 350.00', y poné el número del producto en 'productos'. No "
         "prometás descuentos, entregas ni existencias que no estén en los datos. En encargo_imagen describí la escena, sin "
         "precio ni texto. En frases_video poné de 2 a 4 frases cortas (hasta 60 letras) que cuenten lo mismo en un video: la "
@@ -66,8 +67,9 @@ INSTRUCCIONES = {
         "Mirás qué hizo la persona con cada propuesta de las últimas 4 semanas: qué aprobó, qué rechazó y por qué, y qué "
         "cambió a mano (antes_de_la_correccion contra texto). Buscá lo que se repite y convertilo en reglas que el redactor "
         "pueda aplicar mañana, por ejemplo «No usar más de un emoji». Cada regla necesita al menos 2 borradores que la "
-        "muestren. No saqués conclusiones de un solo caso ni inventés motivos. Si resultados viene vacío, no digás nada "
-        "sobre qué funciona en Facebook: todavía no se sabe. Volvé a poner los aprendizajes_actuales del analista que sigan "
+        "muestren. No saqués conclusiones de un solo caso ni inventés motivos. en_facebook trae las publicaciones de la "
+        "página que más y menos gente vio: usalas para entender, pero cada regla se prueba con borradores. Si resultados y "
+        "en_facebook vienen vacíos, no digás nada sobre qué funciona en Facebook: todavía no se sabe. Volvé a poner los aprendizajes_actuales del analista que sigan "
         "siendo ciertos, porque tu entrega los reemplaza. Entregar cero está bien."
     ),
 }

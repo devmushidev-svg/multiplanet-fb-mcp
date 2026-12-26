@@ -10,6 +10,7 @@
     web_*/vistas_*   pantallas; las de publicaciones son lo único que puede aprobar
     herramientas.py  herramientas MCP; ninguna aprueba
     publicador.py    publica lo aprobado cuando toca
+    medidor.py       trae de Facebook los números de lo publicado
     cola.py          el trabajo diario de los agentes: quién sigue, reintentos y fallos
     agentes.py       una dirección MCP por agente, cada una con sus permisos
     taller.py        la dirección del programa que arma los videos
@@ -33,10 +34,11 @@ from .acceso import Acceso, hash_valido
 from .cola import Cola
 from .datos import Almacen
 from .marco import Marco
+from .medidor import Medidor, NoConectada, NoSePudo
 from .pedidos import Pedidos
 from .publicador import Publicador, Rechazada
 
-__all__ = ["Panel", "Rechazada", "activar"]
+__all__ = ["NoConectada", "NoSePudo", "Panel", "Rechazada", "activar"]
 _log = logging.getLogger("fbmcp.panel")
 
 
@@ -47,12 +49,15 @@ class Panel:
     almacen: Almacen | None = None  # None: solo pedidos
     publicador: Publicador | None = None
     cola: Cola | None = None
+    medidor: Medidor | None = None  # solo con Facebook de verdad
 
 
 def activar(mcp, *, usuario: str, clave_hash: str, carpeta: Path, tz: ZoneInfo, simulado: bool,
             publicar: Callable[[dict], Awaitable[str]], ruta_bandeja: Callable[[str], Path],
             parse_fecha: Callable[[str], datetime], recibir_imagenes: Callable, enlace: str = "",
-            cookie_segura: bool = True, con_demo: bool = True) -> Panel | None:
+            cookie_segura: bool = True, con_demo: bool = True, publicar_de_verdad: bool = False,
+            leer_posts: Callable[[str], Awaitable[tuple[list[dict], str]]] | None = None,
+            bajar_foto: Callable[[str], Awaitable[bytes | None]] | None = None) -> Panel | None:
     """Enciende el panel sobre un servidor FastMCP. Si algo no está bien configurado devuelve None
     y no toca nada: el resto del servidor sigue igual."""
     if not usuario.strip() or not hash_valido(clave_hash):
@@ -61,9 +66,9 @@ def activar(mcp, *, usuario: str, clave_hash: str, carpeta: Path, tz: ZoneInfo, 
         return None
     pedidos = Pedidos(carpeta, tz)
     acceso = Acceso(pedidos, usuario.strip(), clave_hash)
-    if not simulado:
-        # Los pedidos no tocan Facebook, así que sirven ya. Las publicaciones siguen solo en modo de prueba.
-        _log.warning("Panel: solo pedidos. Las publicaciones funcionan únicamente en modo simulado (FB_DRY_RUN=1).")
+    if not simulado and not publicar_de_verdad:
+        # Los pedidos no tocan Facebook. Publicar de verdad se enciende aparte y a propósito.
+        _log.warning("Panel: solo pedidos. Para publicar en Facebook desde el panel: PANEL_PUBLICAR=1.")
         web_pedidos.registrar(web.Sitio(mcp, acceso, Marco(tz, pedidos.reloj, False), cookie_segura, enlace), pedidos)
         _al_encender(mcp, pedidos)
         return Panel(pedidos, acceso)
@@ -73,16 +78,18 @@ def activar(mcp, *, usuario: str, clave_hash: str, carpeta: Path, tz: ZoneInfo, 
     cola = Cola(almacen)
     publicador = Publicador(almacen, publicar, antes=cola.vuelta)
 
+    medidor = Medidor(almacen, leer_posts, bajar_foto) if not simulado and leer_posts and bajar_foto else None
+
     def avisos() -> dict[str, int]:
         return {"publicaciones": almacen.conteos().get("pendiente", 0)}
 
-    sitio = web.Sitio(mcp, acceso, Marco(tz, almacen.reloj, True, avisos), cookie_segura, enlace)
-    web_publicaciones.registrar(sitio, almacen, publicador, cola, pedidos, parse_fecha, enlace)
+    sitio = web.Sitio(mcp, acceso, Marco(tz, almacen.reloj, True, avisos, simulado), cookie_segura, enlace)
+    web_publicaciones.registrar(sitio, almacen, publicador, cola, pedidos, parse_fecha, enlace, medidor)
     web_pedidos.registrar(sitio, pedidos)
     herramientas.registrar(mcp, almacen, ruta_bandeja, parse_fecha, enlace)
     mcp._mcp_server.instructions = (mcp._mcp_server.instructions or "") + herramientas.INSTRUCCIONES
-    _al_encender(mcp, pedidos, publicador, lambda: agentes.Puerta(cola, mcp.settings.transport_security, recibir_imagenes))
-    return Panel(pedidos, acceso, almacen, publicador, cola)
+    _al_encender(mcp, pedidos, publicador, lambda: agentes.Puerta(cola, mcp.settings.transport_security, recibir_imagenes), medidor)
+    return Panel(pedidos, acceso, almacen, publicador, cola, medidor)
 
 
 async def _limpieza(pedidos: Pedidos) -> None:
@@ -95,7 +102,8 @@ async def _limpieza(pedidos: Pedidos) -> None:
         await asyncio.sleep(24 * 3600)
 
 
-def _al_encender(mcp, pedidos: Pedidos, publicador: Publicador | None = None, crear_puerta: Callable | None = None) -> None:
+def _al_encender(mcp, pedidos: Pedidos, publicador: Publicador | None = None, crear_puerta: Callable | None = None,
+                medidor: Medidor | None = None) -> None:
     """El publicador y las direcciones de los agentes viven mientras el servidor web está encendido.
     (El `lifespan` de FastMCP no sirve para esto: en modo stateless se ejecuta en cada petición.)"""
     original = mcp.streamable_http_app
@@ -113,6 +121,8 @@ def _al_encender(mcp, pedidos: Pedidos, publicador: Publicador | None = None, cr
                 tareas = [asyncio.create_task(_limpieza(pedidos))]
                 if publicador:
                     tareas.append(asyncio.create_task(publicador.correr()))
+                if medidor:
+                    tareas.append(asyncio.create_task(medidor.correr()))
                 try:
                     yield estado
                 finally:

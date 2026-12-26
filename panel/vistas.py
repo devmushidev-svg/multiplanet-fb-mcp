@@ -299,8 +299,10 @@ class Vistas:
                       for p in b["productos"]])),
                   h("div", h("dt", "La hizo"), h("dd", next((oficina.retrato(r, "carita") for r in ROLES if nombre_agente(r) == b["autor"]),
                                                             None), b["autor"])),
-                  pub and pub["post_id"] and h("div", h("dt", "ID en Facebook" + (" (de prueba)" if pub["simulado"] else "")),
-                                               h("dd", pub["post_id"])), class_="datos")
+                  pub and pub["post_id"] and h("div", h("dt", "ID en Facebook (de prueba)" if pub["simulado"] else "Ya salió"),
+                                               h("dd", pub["post_id"] if pub["simulado"] else
+                                                 h("a", "Ver en Facebook", href=f"https://www.facebook.com/{pub['post_id']}",
+                                                   target="_blank", rel="noopener noreferrer"))), class_="datos")
         versiones, decisiones = self.a.historial(id)
         historia = h("details", h("summary", f"Historial (borrador {id}, versión {v})"), h("ul",
                      (h("li", h("b", d["decision"].capitalize()), f" la versión {d['version']} · {d['usuario']} · "
@@ -449,26 +451,42 @@ class Vistas:
 
     # -- Resultados ------------------------------------------------------------------------
 
-    def resultados(self, sesion) -> Html:
+    def _medicion(self, sesion, midiendo: bool):
+        """Cuándo se leyó Facebook, qué falló y el botón para leerlo ya. No aparece en modo de prueba."""
+        if self.a.simulado:
+            return None
+        m = self.a.medicion()
+        return [m and m["falla"] and nota("error", "No pude traer todo de Facebook. " + m["falla"]),
+                h("form", csrf(sesion),
+                  h("p", "Leyendo Facebook. Tarda más o menos un minuto." if midiendo else
+                    f"Se actualiza solo cada 3 horas. Última vez: {self.fecha(m['cuando'])}" if m else
+                    "Todavía no se ha leído Facebook.", class_="tenue"),
+                  not midiendo and h("button", "Actualizar ahora"), method="post", action="/panel/resultados")]
+
+    def resultados(self, sesion, midiendo: bool = False, aviso=None) -> Html:
         filas = self.a.resultados()
         medidas = [f for f in filas if f["medido"]]
         campos = (("alcance", "Personas alcanzadas"), ("reacciones", "Reacciones"), ("comentarios", "Comentarios"),
                   ("compartidos", "Compartidos"))
-        mayor = max((f["alcance"] or 0 for f in medidas), default=0) or 1
+        alcances = [f["alcance"] for f in medidas if f["alcance"] is not None]
+        mayor = max(alcances, default=0) or 1
         ejemplo = any(f["es_ejemplo"] for f in medidas)
         return self.pagina(
             "resultados", "Resultados",
             ejemplo and nota("ojo", "Los números de abajo son inventados, solo para mostrar cómo se verá."),
+            self._medicion(sesion, midiendo),
             medidas and h("dl", h("div", h("dd", len(medidas)), h("dt", "publicaciones medidas")),
-                          h("div", h("dd", f"{int(median(f['alcance'] or 0 for f in medidas)):,}"), h("dt", "personas ve una típica")),
+                          h("div", h("dd", f"{int(median(alcances)):,}" if alcances else "—"),
+                            h("dt", "personas ve una típica")),
                           h("div", h("dd", sum((f["comentarios"] or 0) + (f["compartidos"] or 0) for f in medidas)),
                             h("dt", "comentarios y compartidos")), class_="cifras"),
             h("div", (h("article",
                         self.foto(f["foto"]) if f["foto"] else h("span", "Sin foto", class_="sinfoto"),
                         h("div", h("div", self.etiqueta_pagina(f["pagina"]), self.ejemplo(f), class_="marcas"),
-                          h("a", (f["texto"] or "(sin texto)").removeprefix("[EJEMPLO] "), href=f"/panel/borradores/{f['borrador_id']}",
-                            class_="extracto"),
-                          f["medido"] and h("meter", min=0, max=mayor, value=f["alcance"] or 0, aria_label="Alcance"),
+                          h("a", (f["texto"] or "(sin texto)").removeprefix("[EJEMPLO] "), class_="extracto",
+                            **({"href": f"/panel/borradores/{f['borrador_id']}"} if f["borrador_id"] else
+                               {"href": f["enlace"], "target": "_blank", "rel": "noopener noreferrer"})),
+                          f["medido"] and f["alcance"] is not None and h("meter", min=0, max=mayor, value=f["alcance"] or 0, aria_label="Alcance"),
                           h("dl", (h("div", h("dd", f"{f[c]:,}" if f[c] is not None else "—"), h("dt", n))
                                    for c, n in campos), class_="metricas") if f["medido"] else
                           h("p", "Fue una publicación simulada: no tiene resultados." if f["simulado"]
@@ -476,7 +494,7 @@ class Vistas:
                           h("p", f"Salió {self.fecha(f['terminado'])}", class_="tenue")), class_="tarjeta")
                       for f in filas), class_="lista") if filas else vacio("Todavía no se ha publicado nada.",
                                                                                       dibujo="resultados"),
-            sesion=sesion, adorno="resultados")
+            sesion=sesion, adorno="resultados", aviso=aviso, refrescar=midiendo)
 
     # -- Actividad -------------------------------------------------------------------------
 

@@ -12,6 +12,7 @@ from starlette.responses import FileResponse, JSONResponse
 from . import vistas
 from .cola import Cola
 from .datos import ESTADOS, Almacen, Conflicto, NoExiste
+from .medidor import Medidor
 from .pedidos import Pedidos
 from .precios import a_centavos
 from .publicador import Publicador
@@ -32,7 +33,7 @@ AVISOS = {
 
 
 def registrar(sitio: Sitio, almacen: Almacen, publicador: Publicador, cola: Cola, pedidos: Pedidos,
-              parse_fecha: Callable[[str], datetime], enlace: str) -> None:
+              parse_fecha: Callable[[str], datetime], enlace: str, medidor: Medidor | None = None) -> None:
     ruta, ver = sitio.ruta, vistas.Vistas(almacen, cola, pedidos, sitio.vista)
 
     def aviso_de(request: Request, sesion=None):
@@ -78,9 +79,13 @@ def registrar(sitio: Sitio, almacen: Almacen, publicador: Publicador, cola: Cola
         ahora = almacen.reloj().astimezone(almacen.tz)
         return pagina(ver.calendario(sesion, *(map(int, m.groups()) if m else (ahora.year, ahora.month))))
 
-    @ruta("/panel/resultados", ["GET"])
-    async def resultados(request, sesion):
-        return pagina(ver.resultados(sesion))
+    @ruta("/panel/resultados", ["GET", "POST"])
+    async def resultados(request, sesion, form=None):
+        if form is not None:
+            if medidor:
+                medidor.despertar()
+            return ir("/panel/resultados")
+        return pagina(ver.resultados(sesion, bool(medidor and medidor.midiendo)))
 
     @ruta("/panel/actividad", ["GET"])
     async def actividad(request, sesion):

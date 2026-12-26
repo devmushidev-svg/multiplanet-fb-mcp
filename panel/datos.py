@@ -156,6 +156,15 @@ CREATE TABLE aprendizajes (
     id INTEGER PRIMARY KEY, texto TEXT NOT NULL, pagina TEXT, autor TEXT NOT NULL,
     de_persona INTEGER NOT NULL, evidencia TEXT NOT NULL DEFAULT '[]', creado TEXT NOT NULL
 );
+""", """
+-- Lo que hay en las páginas de Facebook con sus números, salga del panel o de ChatGPT (lo llena medidor.py).
+CREATE TABLE posts (
+    id TEXT PRIMARY KEY, pagina TEXT NOT NULL, texto TEXT NOT NULL, enlace TEXT, foto TEXT,
+    publicado TEXT NOT NULL, medido TEXT NOT NULL,
+    alcance INTEGER, reacciones INTEGER, comentarios INTEGER, compartidos INTEGER,  -- NULL: Facebook no lo dio
+    publicacion_id INTEGER REFERENCES publicaciones(id)
+);
+CREATE INDEX posts_fecha ON posts(pagina, publicado);
 """]
 
 
@@ -726,9 +735,59 @@ class Almacen(Base):
                 (iso(desde), iso(hasta))).fetchall()
             return [self._completo(cx, f) for f in filas]
 
-    def resultados(self) -> list[dict]:
-        """Publicaciones que salieron, con su última medición (si ya la hay)."""
+    # -- resultados de Facebook ------------------------------------------------------------
+
+    def posts_con_foto(self, ids: list[str]) -> set[str]:
         with self._conexion() as cx:
+            return {f[0] for f in cx.execute(
+                f"SELECT id FROM posts WHERE foto IS NOT NULL AND id IN ({','.join('?' * len(ids))})", ids)}
+
+    def guardar_posts(self, pagina: str, posts: list[dict]) -> None:
+        """Guarda la última medición. Un número que Facebook no dio esta vez no borra el que ya había."""
+        with self.tx() as cx:
+            for p in posts:
+                # Los videos se publican con el número del video, distinto al de la publicación.
+                pub = cx.execute(
+                    f"SELECT id FROM publicaciones WHERE pagina=? AND simulado=0 AND post_id IN ({','.join('?' * (1 + len(p['otros_ids'])))})",
+                    (pagina, p["id"], *p["otros_ids"])).fetchone()
+                cx.execute(
+                    "INSERT INTO posts VALUES (:id,:pagina,:texto,:enlace,:foto,:publicado,:medido,:alcance,:reacciones,"
+                    ":comentarios,:compartidos,:pub) ON CONFLICT(id) DO UPDATE SET texto=excluded.texto, "
+                    "enlace=excluded.enlace, foto=coalesce(excluded.foto, foto), medido=excluded.medido, "
+                    "alcance=coalesce(excluded.alcance, alcance), reacciones=coalesce(excluded.reacciones, reacciones), "
+                    "comentarios=coalesce(excluded.comentarios, comentarios), "
+                    "compartidos=coalesce(excluded.compartidos, compartidos), "
+                    "publicacion_id=coalesce(excluded.publicacion_id, publicacion_id)",
+                    {k: p[k] for k in ("id", "enlace", "foto", "alcance", "reacciones", "comentarios", "compartidos")}
+                    | {"pagina": pagina, "texto": p["texto"][:2000], "publicado": iso(p["publicado"]),
+                       "medido": self.ahora(), "pub": pub and pub["id"]})
+
+    def anotar_medicion(self, falla: str) -> None:
+        with self.tx() as cx:
+            cx.execute("INSERT OR REPLACE INTO ajustes VALUES ('medicion', ?)",
+                       (json.dumps({"cuando": self.ahora(), "falla": falla[:600]}, ensure_ascii=False),))
+
+    def medicion(self) -> dict | None:
+        with self._conexion() as cx:
+            f = cx.execute("SELECT valor FROM ajustes WHERE clave='medicion'").fetchone()
+            return json.loads(f["valor"]) if f else None
+
+    def resultados(self) -> list[dict]:
+        """Lo que salió, con sus últimos números. En modo de prueba, los de ejemplo."""
+        with self._conexion() as cx:
+            if not self.simulado:
+                return [dict(f) for f in cx.execute(
+                    "SELECT t.pagina, t.texto, t.enlace, coalesce(t.foto, (SELECT sha FROM version_fotos f WHERE "
+                    " f.borrador_id=p.borrador_id AND f.version=p.version ORDER BY orden LIMIT 1)) AS foto, "
+                    "t.publicado AS terminado, t.medido, t.alcance, t.reacciones, t.comentarios, t.compartidos, "
+                    "p.borrador_id, 0 AS es_ejemplo, 0 AS simulado FROM posts t LEFT JOIN publicaciones p "
+                    "ON p.id=t.publicacion_id UNION ALL "
+                    "SELECT p.pagina, v.texto, NULL, (SELECT sha FROM version_fotos f WHERE f.borrador_id=p.borrador_id "
+                    " AND f.version=p.version ORDER BY orden LIMIT 1), p.terminado, NULL, NULL, NULL, NULL, NULL, "
+                    "p.borrador_id, 0, 0 FROM publicaciones p JOIN borrador_versiones v ON v.borrador_id=p.borrador_id "
+                    "AND v.version=p.version WHERE p.estado='publicado' AND p.id NOT IN "
+                    "(SELECT publicacion_id FROM posts WHERE publicacion_id IS NOT NULL) "
+                    "ORDER BY terminado DESC LIMIT 100")]
             return [dict(f) for f in cx.execute(
                 "SELECT p.*, v.texto, b.es_ejemplo, r.alcance, r.reacciones, r.comentarios, r.compartidos, r.medido,"
                 " (SELECT sha FROM version_fotos f WHERE f.borrador_id=p.borrador_id AND f.version=p.version"

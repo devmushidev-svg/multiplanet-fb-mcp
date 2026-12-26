@@ -28,6 +28,9 @@ interruptor de la pantalla Agentes.
 borrar ni cambiar precios. Después de aprobar hay un minuto para deshacer. Si el texto trae un precio que no está en la tabla
 de productos, o la oferta ya venció, no deja aprobar. El panel no lee lo que está escrito dentro de la foto: eso lo mira la persona.
 
+**Los resultados.** Cada 3 horas el panel lee de Facebook cuánta gente vio cada publicación, con reacciones, comentarios y
+compartidos, también de las que salieron desde ChatGPT. El redactor y el analista reciben las que mejor y peor funcionaron.
+
 **Los pedidos.** Lo que piden por WhatsApp o en el mostrador se anota en el panel. Según el trabajo (topper, impresión,
 globos, flores, documento…) el panel dice qué falta preguntar y escribe el mensaje; una persona toca el botón y lo manda por
 WhatsApp. Los pedidos pasan por: por hacer → haciéndose → listo → entregado, con abonos, saldo y fotos. La calculadora cuenta las
@@ -35,8 +38,8 @@ páginas de un PDF y saca el precio. Cada empleado entra con su usuario: ve pedi
 
 **Lo que todavía no hace.**
 
-- No publica de verdad desde el panel: está en modo de prueba. Las herramientas de siempre en ChatGPT sí publican.
-- No trae los resultados de Facebook: los números de la pantalla Resultados son de ejemplo.
+- Publicar desde el panel y leer los resultados de Facebook ya están programados y probados con un Facebook falso, pero
+  falta instalarlos en el servidor y encenderlos con `PANEL_PUBLICAR=1`.
 - No lee ni contesta WhatsApp solo.
 - Los agentes no están conectados a sus cuentas. Hay que crear la dirección de cada uno en la pantalla Agentes y pegarla,
   con su encargo, en su tarea programada.
@@ -48,7 +51,7 @@ páginas de un PDF y saca el precio. Cada empleado entra con su usuario: ve pedi
 2. Pasarlo a la rama principal e instalarlo en el servidor. En modo real enciende primero solo los pedidos.
 3. Cargar productos y precios, y las tarifas de impresión.
 4. Conectar los agentes uno por uno, empezando por investigador y redactor, y revisar una semana lo que entregan.
-5. Encender la publicación real y traer los resultados de Meta.
+5. Encender la publicación real y los resultados con `PANEL_PUBLICAR=1`.
 
 **Reglas que nunca se rompen.** El repositorio es público: nada de precios reales, clientes, contraseñas, llaves ni la
 dirección del servidor. Ninguna herramienta para agentes puede aprobar. A un agente automático se le da solo su propia

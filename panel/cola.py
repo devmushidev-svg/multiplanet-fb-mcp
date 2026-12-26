@@ -251,7 +251,7 @@ class Cola:
             return d | {"paginas": PAGINAS, "aprendizajes": self._reglas(None)}
         if t["tipo"] == "analizar":
             return d | {"paginas": PAGINAS, "decisiones": self._decisiones(cx), "resultados": self._medidas(cx),
-                        "aprendizajes_actuales": self._reglas(None)}
+                        "en_facebook": {p: self._en_facebook(cx, p) for p in PAGINAS}, "aprendizajes_actuales": self._reglas(None)}
         if t["tipo"] == "video":
             v = self.a._version(cx, entrada["origen"], entrada["de_version"])
             return d | {"pagina": t["pagina"], "nombre_pagina": PAGINAS[t["pagina"]], "frases": entrada["frases"],
@@ -269,6 +269,7 @@ class Cola:
                 "v.version=b.version WHERE v.pagina=? AND b.es_ejemplo=0 AND b.id IS NOT ? ORDER BY b.id DESC LIMIT 12",
                 (t["pagina"], t["borrador_id"]))]
             d["aprendizajes"] = self._reglas(t["pagina"])
+            d["en_facebook"] = self._en_facebook(cx, t["pagina"])
             d["rechazos_recientes"] = [f[0] for f in cx.execute(
                 "SELECT a.motivo FROM aprobaciones a JOIN borrador_versiones v ON v.borrador_id=a.borrador_id AND "
                 "v.version=a.version WHERE a.decision='rechazado' AND a.motivo<>'' AND v.pagina=? "
@@ -312,10 +313,21 @@ class Cola:
         return r
 
     def _medidas(self, cx) -> list[dict]:
+        """Lo que salió del panel y ya tiene números de Facebook."""
         return [dict(f) for f in cx.execute(
-            "SELECT p.borrador_id AS borrador, p.pagina, r.alcance, r.reacciones, r.comentarios, r.compartidos "
-            "FROM resultados r JOIN publicaciones p ON p.id=r.publicacion_id WHERE r.es_ejemplo=0 AND p.simulado=0 "
-            "AND r.medido>=? ORDER BY r.id DESC LIMIT 60", (iso(self.a.reloj() - MIRAR),))]
+            "SELECT p.borrador_id AS borrador, p.pagina, t.alcance, t.reacciones, t.comentarios, t.compartidos "
+            "FROM posts t JOIN publicaciones p ON p.id=t.publicacion_id WHERE t.publicado>=? "
+            "ORDER BY t.publicado DESC LIMIT 60", (iso(self.a.reloj() - MIRAR),))]
+
+    def _en_facebook(self, cx, pagina: str) -> dict:
+        """Las que mejor y peor les fue, salgan de donde salgan. Lo de menos de 2 días todavía está sumando."""
+        filas = [dict(f) for f in cx.execute(
+            "SELECT texto, alcance, reacciones, comentarios, compartidos FROM posts WHERE pagina=? AND alcance IS NOT NULL "
+            "AND publicado BETWEEN ? AND ? ORDER BY alcance DESC", (
+                pagina, iso(self.a.reloj() - timedelta(days=90)), iso(self.a.reloj() - timedelta(days=2))))]
+        for f in filas:
+            f["texto"] = f["texto"][:300]
+        return {"medidas": len(filas), "mejores": filas[:5], "peores": filas[-3:]} if len(filas) >= 8 else {}
 
     def _abrir(self, cx, rol: str, tarea_id: int):
         """La tarea lista para entregar, o None si ya estaba entregada (repetir no hace nada)."""
