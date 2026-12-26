@@ -4,8 +4,8 @@
 # Si /opt/fbmcp/.env ya existe, no lo toca (conserva el secreto y el token).
 set -eu
 
-: "${DOMINIO:?Definí DOMINIO, por ejemplo DOMINIO=multiplanet-mcp.northcentralus.cloudapp.azure.com}"
-repo_raw="${FBMCP_RAW:-https://raw.githubusercontent.com/devmushidev-svg/multiplanet-fb-mcp/main}"
+: "${DOMINIO:?Definí DOMINIO, por ejemplo DOMINIO=tu-dominio.cloudapp.azure.com}"
+paquete="${FBMCP_PAQUETE:-https://codeload.github.com/devmushidev-svg/multiplanet-fb-mcp/tar.gz/refs/heads/main}"
 base=/opt/fbmcp
 
 export DEBIAN_FRONTEND=noninteractive
@@ -14,8 +14,15 @@ apt-get install -y -qq python3-venv caddy curl >/dev/null
 
 mkdir -p "$base/data"
 cd "$base"
-curl -fsSL "$repo_raw/server.py" -o server.py
-curl -fsSL "$repo_raw/requirements.txt" -o requirements.txt
+# Se baja el repo entero de una vez: server.py y panel/ siempre quedan de la misma versión.
+nuevo=$(mktemp -d "$base/.nuevo.XXXXXX")
+trap 'rm -rf "$nuevo"' EXIT
+curl -fsSL --max-time 120 "$paquete" -o "$nuevo/paquete.tar.gz"
+tar -xzf "$nuevo/paquete.tar.gz" -C "$nuevo" --strip-components=1
+[ -s "$nuevo/server.py" ] && [ -s "$nuevo/panel/__init__.py" ] || { echo "Descarga incompleta." >&2; exit 1; }
+rm -rf "$base/panel"
+mv "$nuevo/panel" "$base/panel"
+mv -f "$nuevo/server.py" "$nuevo/requirements.txt" "$base/"
 [ -d venv ] || python3 -m venv venv
 venv/bin/pip install -q -r requirements.txt
 

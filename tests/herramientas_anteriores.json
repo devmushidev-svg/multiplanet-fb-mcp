@@ -1,0 +1,861 @@
+{
+ "borrar_post": {
+  "annotations": null,
+  "description": "Borra un post (programado o publicado). Es irreversible: confirmá con el usuario antes.",
+  "inputSchema": {
+   "properties": {
+    "pagina": {
+     "anyOf": [
+      {
+       "enum": [
+        "tocoa",
+        "floristeria"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Pagina"
+    },
+    "post_id": {
+     "title": "Post Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "post_id"
+   ],
+   "title": "borrar_postArguments",
+   "type": "object"
+  },
+  "meta": null
+ },
+ "estadisticas_reel": {
+  "annotations": {
+   "destructiveHint": false,
+   "openWorldHint": true,
+   "readOnlyHint": true
+  },
+  "description": "Estadísticas acumuladas de UN Reel: reproducciones, alcance, tiempo visto, retención,\nreacciones, comentarios+compartidos y seguidores ganados. reel_id sale de reels_recientes.\npagina: la página dueña del Reel ('tocoa' por defecto o 'floristeria').\n",
+  "inputSchema": {
+   "properties": {
+    "pagina": {
+     "default": "tocoa",
+     "enum": [
+      "tocoa",
+      "floristeria"
+     ],
+     "title": "Pagina",
+     "type": "string"
+    },
+    "reel_id": {
+     "title": "Reel Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "reel_id"
+   ],
+   "title": "estadisticas_reelArguments",
+   "type": "object"
+  },
+  "meta": null
+ },
+ "info_pagina": {
+  "annotations": null,
+  "description": "Muestra nombre, seguidores y enlace de una página ('tocoa' o 'floristeria'). Útil para verificar el token.",
+  "inputSchema": {
+   "properties": {
+    "pagina": {
+     "default": "tocoa",
+     "enum": [
+      "tocoa",
+      "floristeria"
+     ],
+     "title": "Pagina",
+     "type": "string"
+    }
+   },
+   "title": "info_paginaArguments",
+   "type": "object"
+  },
+  "meta": null
+ },
+ "listar_imagenes": {
+  "annotations": null,
+  "description": "Lista las fotos y videos de la bandeja (subidos y aún no usados) con tamaño y dimensiones.\nLos videos aparecen marcados [video] y se publican con publicar_video.",
+  "inputSchema": {
+   "properties": {},
+   "title": "listar_imagenesArguments",
+   "type": "object"
+  },
+  "meta": null
+ },
+ "listar_programados": {
+  "annotations": null,
+  "description": "Lista los posts programados (pendientes) de una página ('tocoa' o 'floristeria'), por hora.",
+  "inputSchema": {
+   "properties": {
+    "limite": {
+     "default": 50,
+     "title": "Limite",
+     "type": "integer"
+    },
+    "pagina": {
+     "default": "tocoa",
+     "enum": [
+      "tocoa",
+      "floristeria"
+     ],
+     "title": "Pagina",
+     "type": "string"
+    }
+   },
+   "title": "listar_programadosArguments",
+   "type": "object"
+  },
+  "meta": null
+ },
+ "posts_recientes": {
+  "annotations": null,
+  "description": "Lista los últimos posts de una página ('tocoa' o 'floristeria') para no repetir contenido.",
+  "inputSchema": {
+   "properties": {
+    "limite": {
+     "default": 10,
+     "title": "Limite",
+     "type": "integer"
+    },
+    "pagina": {
+     "default": "tocoa",
+     "enum": [
+      "tocoa",
+      "floristeria"
+     ],
+     "title": "Pagina",
+     "type": "string"
+    }
+   },
+   "title": "posts_recientesArguments",
+   "type": "object"
+  },
+  "meta": null
+ },
+ "programar_post": {
+  "annotations": null,
+  "description": "Programa un post. Usala SOLO si el usuario pide programar de forma explícita.\n\nArgs:\n    texto: Texto completo del post (con emojis y hashtags si se quieren).\n    fecha: Fecha y hora de publicación, ej. \"2026-11-20 09:30\". Sin zona = hora de Honduras.\n           Debe estar entre 10 minutos y 30 días en el futuro.\n    imagenes: Nombres de fotos de la bandeja (ver listar_imagenes). Hasta 10. Opcional.\n    link: URL para compartir con vista previa (no se combina con imágenes). Opcional.\n    pagina: 'tocoa' (por defecto) o 'floristeria' (si lo pide o el contenido es floral).\n",
+  "inputSchema": {
+   "properties": {
+    "fecha": {
+     "title": "Fecha",
+     "type": "string"
+    },
+    "imagenes": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Imagenes"
+    },
+    "link": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Link"
+    },
+    "pagina": {
+     "default": "tocoa",
+     "enum": [
+      "tocoa",
+      "floristeria"
+     ],
+     "title": "Pagina",
+     "type": "string"
+    },
+    "texto": {
+     "title": "Texto",
+     "type": "string"
+    }
+   },
+   "required": [
+    "texto",
+    "fecha"
+   ],
+   "title": "programar_postArguments",
+   "type": "object"
+  },
+  "meta": null
+ },
+ "programar_post_con_imagenes": {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": true,
+   "readOnlyHint": false
+  },
+  "description": "Publica o programa un post con entre 1 y 10 imágenes adjuntas del chat.\nUsala SOLO cuando el usuario pida publicar o programar de forma explícita.\npagina: 'tocoa' (por defecto) o 'floristeria' (si lo pide o el contenido es floral).\nSi omitís fecha, publica de inmediato. Sin zona horaria se usa la de Honduras.\nPara comprobar las imágenes sin publicar, usá verificar_imagenes_chat.\n",
+  "inputSchema": {
+   "$defs": {
+    "OpenAIFile": {
+     "additionalProperties": false,
+     "properties": {
+      "download_url": {
+       "type": "string"
+      },
+      "file_id": {
+       "type": "string"
+      },
+      "file_name": {
+       "type": "string"
+      },
+      "mime_type": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "download_url",
+      "file_id"
+     ],
+     "type": "object"
+    }
+   },
+   "additionalProperties": false,
+   "properties": {
+    "fecha": {
+     "description": "Opcional. 'AAAA-MM-DD HH:MM' en hora de Honduras. Si se omite, publica ya.",
+     "type": "string"
+    },
+    "imagenes": {
+     "description": "Las imágenes adjuntas en el chat (el archivo mismo). Nunca escribas rutas /mnt/data ni sandbox:.",
+     "items": {
+      "$ref": "#/$defs/OpenAIFile"
+     },
+     "maxItems": 10,
+     "minItems": 1,
+     "type": "array"
+    },
+    "pagina": {
+     "description": "Opcional. 'floristeria' si el usuario lo pide (floristería, florería, flores) o el contenido es floral (ramos, arreglos, insumos); si se omite, Multiplanet Tocoa.",
+     "enum": [
+      "tocoa",
+      "floristeria"
+     ],
+     "type": "string"
+    },
+    "texto": {
+     "description": "Texto completo del post.",
+     "type": "string"
+    }
+   },
+   "required": [
+    "texto",
+    "imagenes"
+   ],
+   "type": "object"
+  },
+  "meta": {
+   "openai/fileParams": [
+    "imagenes"
+   ]
+  }
+ },
+ "publicar_ahora": {
+  "annotations": null,
+  "description": "Publica un post de inmediato. Usala SOLO si el usuario pide publicar de forma explícita.\n\nArgs:\n    texto: Texto del post.\n    imagenes: Nombres de fotos de la bandeja. Opcional, hasta 10.\n    link: URL para compartir (no se combina con imágenes). Opcional.\n    pagina: 'tocoa' (por defecto) o 'floristeria' (si lo pide o el contenido es floral).\n",
+  "inputSchema": {
+   "properties": {
+    "imagenes": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Imagenes"
+    },
+    "link": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Link"
+    },
+    "pagina": {
+     "default": "tocoa",
+     "enum": [
+      "tocoa",
+      "floristeria"
+     ],
+     "title": "Pagina",
+     "type": "string"
+    },
+    "texto": {
+     "title": "Texto",
+     "type": "string"
+    }
+   },
+   "required": [
+    "texto"
+   ],
+   "title": "publicar_ahoraArguments",
+   "type": "object"
+  },
+  "meta": null
+ },
+ "publicar_imagen_chat": {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": true,
+   "readOnlyHint": false
+  },
+  "description": "Publica o programa un post con UNA imagen adjunta en el chat. Usala SOLO si el usuario pide\npublicar de forma explícita. Sin fecha publica ya; con fecha ('AAAA-MM-DD HH:MM', hora de\nHonduras) programa. pagina: 'tocoa' (por defecto) o 'floristeria' (si lo pide o es floral).\nPasá el archivo adjunto mismo en 'imagen'; nunca rutas /mnt/data ni sandbox:.\n",
+  "inputSchema": {
+   "$defs": {
+    "OpenAIFile": {
+     "additionalProperties": false,
+     "properties": {
+      "download_url": {
+       "type": "string"
+      },
+      "file_id": {
+       "type": "string"
+      },
+      "file_name": {
+       "type": "string"
+      },
+      "mime_type": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "download_url",
+      "file_id"
+     ],
+     "type": "object"
+    }
+   },
+   "additionalProperties": false,
+   "properties": {
+    "fecha": {
+     "description": "Opcional. 'AAAA-MM-DD HH:MM' en hora de Honduras. Si se omite, publica ya.",
+     "type": "string"
+    },
+    "imagen": {
+     "$ref": "#/$defs/OpenAIFile"
+    },
+    "pagina": {
+     "description": "Opcional. 'floristeria' si el usuario lo pide (floristería, florería, flores) o el contenido es floral (ramos, arreglos, insumos); si se omite, Multiplanet Tocoa.",
+     "enum": [
+      "tocoa",
+      "floristeria"
+     ],
+     "type": "string"
+    },
+    "texto": {
+     "description": "Texto completo del post.",
+     "type": "string"
+    }
+   },
+   "required": [
+    "texto",
+    "imagen"
+   ],
+   "type": "object"
+  },
+  "meta": {
+   "openai/fileParams": [
+    "imagen"
+   ]
+  }
+ },
+ "publicar_programado_ya": {
+  "annotations": null,
+  "description": "Publica inmediatamente un post que estaba programado. Solo si el usuario lo pide.",
+  "inputSchema": {
+   "properties": {
+    "pagina": {
+     "anyOf": [
+      {
+       "enum": [
+        "tocoa",
+        "floristeria"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Pagina"
+    },
+    "post_id": {
+     "title": "Post Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "post_id"
+   ],
+   "title": "publicar_programado_yaArguments",
+   "type": "object"
+  },
+  "meta": null
+ },
+ "publicar_video": {
+  "annotations": null,
+  "description": "Publica o programa un post con UN video de la bandeja. Usala SOLO si el usuario pide\npublicar o programar de forma explícita.\n\nArgs:\n    texto: Texto del post (descripción del video).\n    video: Nombre del video en la bandeja (ver listar_imagenes).\n    fecha: Opcional. 'AAAA-MM-DD HH:MM' en hora de Honduras, entre 10 minutos y 30 días\n           adelante. Si se omite, publica ya.\n    titulo: Título del video. Opcional.\n    pagina: 'tocoa' (por defecto) o 'floristeria' (si lo pide o el contenido es floral).\n",
+  "inputSchema": {
+   "properties": {
+    "fecha": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Fecha"
+    },
+    "pagina": {
+     "default": "tocoa",
+     "enum": [
+      "tocoa",
+      "floristeria"
+     ],
+     "title": "Pagina",
+     "type": "string"
+    },
+    "texto": {
+     "title": "Texto",
+     "type": "string"
+    },
+    "titulo": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Titulo"
+    },
+    "video": {
+     "title": "Video",
+     "type": "string"
+    }
+   },
+   "required": [
+    "texto",
+    "video"
+   ],
+   "title": "publicar_videoArguments",
+   "type": "object"
+  },
+  "meta": null
+ },
+ "publicar_video_chat": {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": true,
+   "readOnlyHint": false
+  },
+  "description": "Publica o programa un post con UN video adjunto en el chat. Usala SOLO si el usuario pide\npublicar de forma explícita. Sin fecha publica ya; con fecha ('AAAA-MM-DD HH:MM', hora de\nHonduras) programa. titulo es opcional. pagina: 'tocoa' (por defecto) o 'floristeria'.\nPasá el archivo adjunto mismo en 'video'; nunca rutas /mnt/data ni sandbox:.\n",
+  "inputSchema": {
+   "$defs": {
+    "OpenAIFile": {
+     "additionalProperties": false,
+     "properties": {
+      "download_url": {
+       "type": "string"
+      },
+      "file_id": {
+       "type": "string"
+      },
+      "file_name": {
+       "type": "string"
+      },
+      "mime_type": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "download_url",
+      "file_id"
+     ],
+     "type": "object"
+    }
+   },
+   "additionalProperties": false,
+   "properties": {
+    "fecha": {
+     "description": "Opcional. 'AAAA-MM-DD HH:MM' en hora de Honduras. Si se omite, publica ya.",
+     "type": "string"
+    },
+    "pagina": {
+     "description": "Opcional. 'floristeria' si el usuario lo pide (floristería, florería, flores) o el contenido es floral (ramos, arreglos, insumos); si se omite, Multiplanet Tocoa.",
+     "enum": [
+      "tocoa",
+      "floristeria"
+     ],
+     "type": "string"
+    },
+    "texto": {
+     "description": "Texto completo del post (descripción del video).",
+     "type": "string"
+    },
+    "titulo": {
+     "description": "Opcional. Título del video.",
+     "type": "string"
+    },
+    "video": {
+     "$ref": "#/$defs/OpenAIFile",
+     "description": "El video adjunto en el chat (el archivo mismo). Nunca escribas rutas /mnt/data ni sandbox:."
+    }
+   },
+   "required": [
+    "texto",
+    "video"
+   ],
+   "type": "object"
+  },
+  "meta": {
+   "openai/fileParams": [
+    "video"
+   ]
+  }
+ },
+ "reels_recientes": {
+  "annotations": {
+   "destructiveHint": false,
+   "openWorldHint": true,
+   "readOnlyHint": true
+  },
+  "description": "Lista los Reels de una página ('tocoa' o 'floristeria') con su ID, para consultar estadísticas.",
+  "inputSchema": {
+   "properties": {
+    "limite": {
+     "default": 10,
+     "title": "Limite",
+     "type": "integer"
+    },
+    "pagina": {
+     "default": "tocoa",
+     "enum": [
+      "tocoa",
+      "floristeria"
+     ],
+     "title": "Pagina",
+     "type": "string"
+    }
+   },
+   "title": "reels_recientesArguments",
+   "type": "object"
+  },
+  "meta": null
+ },
+ "reprogramar": {
+  "annotations": null,
+  "description": "Cambia la hora y/o el texto de un post que todavía está programado.\n\nArgs:\n    post_id: ID del post (de listar_programados).\n    fecha: Nueva fecha y hora, ej. \"2026-11-21 18:00\". Opcional.\n    texto: Nuevo texto. Opcional.\n    pagina: Solo si el ID no indica la página. Normalmente se deduce sola.\n",
+  "inputSchema": {
+   "properties": {
+    "fecha": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Fecha"
+    },
+    "pagina": {
+     "anyOf": [
+      {
+       "enum": [
+        "tocoa",
+        "floristeria"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Pagina"
+    },
+    "post_id": {
+     "title": "Post Id",
+     "type": "string"
+    },
+    "texto": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Texto"
+    }
+   },
+   "required": [
+    "post_id"
+   ],
+   "title": "reprogramarArguments",
+   "type": "object"
+  },
+  "meta": null
+ },
+ "resumen_reels": {
+  "annotations": {
+   "destructiveHint": false,
+   "openWorldHint": true,
+   "readOnlyHint": true
+  },
+  "description": "Compara los últimos Reels de una página con sus estadísticas principales, para ver cuáles\nfuncionaron mejor. limite: hasta 25. ordenar_por: fecha, reproducciones, alcance o tiempo_visto.\n",
+  "inputSchema": {
+   "properties": {
+    "limite": {
+     "default": 10,
+     "title": "Limite",
+     "type": "integer"
+    },
+    "ordenar_por": {
+     "default": "fecha",
+     "enum": [
+      "fecha",
+      "reproducciones",
+      "alcance",
+      "tiempo_visto"
+     ],
+     "title": "Ordenar Por",
+     "type": "string"
+    },
+    "pagina": {
+     "default": "tocoa",
+     "enum": [
+      "tocoa",
+      "floristeria"
+     ],
+     "title": "Pagina",
+     "type": "string"
+    }
+   },
+   "title": "resumen_reelsArguments",
+   "type": "object"
+  },
+  "meta": null
+ },
+ "ver_imagen": {
+  "annotations": null,
+  "description": "Devuelve una vista previa de una foto de la bandeja para poder describir el producto y escribir el texto del post.",
+  "inputSchema": {
+   "properties": {
+    "nombre": {
+     "title": "Nombre",
+     "type": "string"
+    }
+   },
+   "required": [
+    "nombre"
+   ],
+   "title": "ver_imagenArguments",
+   "type": "object"
+  },
+  "meta": null
+ },
+ "verificar_imagen_chat": {
+  "annotations": {
+   "destructiveHint": false,
+   "openWorldHint": true,
+   "readOnlyHint": true
+  },
+  "description": "Comprueba UNA imagen adjunta en el chat (formato, tamaño, dimensiones). No publica nada.\nPasá el archivo adjunto mismo en 'imagen'; nunca rutas /mnt/data ni sandbox:.\n",
+  "inputSchema": {
+   "$defs": {
+    "OpenAIFile": {
+     "additionalProperties": false,
+     "properties": {
+      "download_url": {
+       "type": "string"
+      },
+      "file_id": {
+       "type": "string"
+      },
+      "file_name": {
+       "type": "string"
+      },
+      "mime_type": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "download_url",
+      "file_id"
+     ],
+     "type": "object"
+    }
+   },
+   "additionalProperties": false,
+   "properties": {
+    "imagen": {
+     "$ref": "#/$defs/OpenAIFile"
+    }
+   },
+   "required": [
+    "imagen"
+   ],
+   "type": "object"
+  },
+  "meta": {
+   "openai/fileParams": [
+    "imagen"
+   ]
+  }
+ },
+ "verificar_imagenes_chat": {
+  "annotations": {
+   "destructiveHint": false,
+   "openWorldHint": true,
+   "readOnlyHint": true
+  },
+  "description": "Comprueba que llegaron las imágenes del chat, su formato, tamaño y dimensiones.\nUsa archivos temporales. No sube fotos a Facebook ni guarda imágenes en la bandeja.\n",
+  "inputSchema": {
+   "$defs": {
+    "OpenAIFile": {
+     "additionalProperties": false,
+     "properties": {
+      "download_url": {
+       "type": "string"
+      },
+      "file_id": {
+       "type": "string"
+      },
+      "file_name": {
+       "type": "string"
+      },
+      "mime_type": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "download_url",
+      "file_id"
+     ],
+     "type": "object"
+    }
+   },
+   "additionalProperties": false,
+   "properties": {
+    "imagenes": {
+     "description": "Las imágenes adjuntas en el chat (el archivo mismo). Nunca escribas rutas /mnt/data ni sandbox:.",
+     "items": {
+      "$ref": "#/$defs/OpenAIFile"
+     },
+     "maxItems": 10,
+     "minItems": 1,
+     "type": "array"
+    }
+   },
+   "required": [
+    "imagenes"
+   ],
+   "type": "object"
+  },
+  "meta": {
+   "openai/fileParams": [
+    "imagenes"
+   ]
+  }
+ },
+ "verificar_video_chat": {
+  "annotations": {
+   "destructiveHint": false,
+   "openWorldHint": true,
+   "readOnlyHint": true
+  },
+  "description": "Comprueba UN video adjunto en el chat (formato y tamaño). No publica nada.\nPasá el archivo adjunto mismo en 'video'; nunca rutas /mnt/data ni sandbox:.\n",
+  "inputSchema": {
+   "$defs": {
+    "OpenAIFile": {
+     "additionalProperties": false,
+     "properties": {
+      "download_url": {
+       "type": "string"
+      },
+      "file_id": {
+       "type": "string"
+      },
+      "file_name": {
+       "type": "string"
+      },
+      "mime_type": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "download_url",
+      "file_id"
+     ],
+     "type": "object"
+    }
+   },
+   "additionalProperties": false,
+   "properties": {
+    "video": {
+     "$ref": "#/$defs/OpenAIFile",
+     "description": "El video adjunto en el chat (el archivo mismo). Nunca escribas rutas /mnt/data ni sandbox:."
+    }
+   },
+   "required": [
+    "video"
+   ],
+   "type": "object"
+  },
+  "meta": {
+   "openai/fileParams": [
+    "video"
+   ]
+  }
+ }
+}

@@ -15,6 +15,7 @@ Flujo pensado:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import html
 import io
 import json
@@ -63,7 +64,7 @@ GRAPH_VIDEO_URL = os.environ.get("FB_GRAPH_VIDEO_URL", "https://graph-video.face
 TZ = ZoneInfo(os.environ.get("ZONA_HORARIA", "America/Tegucigalpa"))
 SECRET = os.environ.get("MCP_SECRET", "")
 DATA_DIR = Path(os.environ.get("DATA_DIR", "./data"))
-PUBLIC_HOST = os.environ.get("PUBLIC_HOST", "")  # ej. multiplanet-mcp.eastus.cloudapp.azure.com
+PUBLIC_HOST = os.environ.get("PUBLIC_HOST", "")  # ej. tu-dominio.cloudapp.azure.com
 DRY_RUN = os.environ.get("FB_DRY_RUN", "0") == "1"  # no llama a Meta, solo simula
 PORT = int(os.environ.get("PORT", "8000"))
 
@@ -97,7 +98,7 @@ if PUBLIC_HOST:
     seguridad = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=[PUBLIC_HOST, f"{PUBLIC_HOST}:*", "localhost:*", "127.0.0.1:*"],
-        allowed_origins=[f"https://{PUBLIC_HOST}", "https://claude.ai"],
+        allowed_origins=[f"https://{PUBLIC_HOST}", "https://claude.ai", "https://claude.com"],
     )
 else:
     seguridad = TransportSecuritySettings(enable_dns_rebinding_protection=False)
@@ -137,6 +138,10 @@ mcp = FastMCP(
 
 class ErrorFacebook(Exception):
     pass
+
+
+class SinRespuestaFacebook(ErrorFacebook):
+    """La solicitud salió pero Meta no confirmó: puede que se haya hecho igual."""
 
 
 def _nombre_seguro(nombre: str) -> str:
@@ -217,8 +222,10 @@ async def _graph(metodo: str, ruta: str, data: dict | None = None, files: dict |
     try:
         async with httpx.AsyncClient(timeout=timeout) as cliente:
             r = await cliente.request(metodo, url, params=params, data=data, files=files)
-    except httpx.HTTPError:
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):  # nunca llegó a Meta
         raise ErrorFacebook("No pude completar la solicitud a Meta.") from None
+    except httpx.HTTPError:
+        raise SinRespuestaFacebook("No pude completar la solicitud a Meta.") from None
     try:
         cuerpo = r.json()
     except ValueError:
@@ -238,7 +245,8 @@ async def _graph(metodo: str, ruta: str, data: dict | None = None, files: dict |
                      "estadísticas) o no sos admin de la página.")
         elif codigo in (4, 17, 32, 613):
             pista = " → Límite de llamadas de Meta; esperá unos minutos."
-        raise ErrorFacebook(f"Meta respondió error {codigo}: {msg}{pista}")
+        clase = SinRespuestaFacebook if r.status_code >= 500 else ErrorFacebook
+        raise clase(f"Meta respondió error {codigo}: {msg}{pista}")
     return cuerpo
 
 
@@ -269,18 +277,18 @@ def _pagina_de_post(post_id: str, pagina: str | None) -> tuple[str, str]:
 
 async def _subir_fotos(nombres: list[str], page_id: str, token: str) -> list[str]:
     """Sube fotos como no publicadas/temporales y devuelve sus IDs para adjuntar al post."""
-    ids = []
-    for nombre in nombres:
-        ruta = _ruta_bandeja(nombre)
-        datos, mime = _preparar_imagen(ruta)
-        res = await _graph(
-            "POST", f"{page_id}/photos",
-            data={"published": "false", "temporary": "true"},
-            files={"source": (ruta.name, datos, mime)},
-            token=token,
-        )
-        ids.append(res["id"])
-    return ids
+    return [await _subir_foto(_ruta_bandeja(nombre), page_id, token) for nombre in nombres]
+
+
+async def _subir_foto(ruta: Path, page_id: str, token: str) -> str:
+    datos, mime = _preparar_imagen(ruta)
+    res = await _graph(
+        "POST", f"{page_id}/photos",
+        data={"published": "false", "temporary": "true"},
+        files={"source": (ruta.name, datos, mime)},
+        token=token,
+    )
+    return res["id"]
 
 
 def _mover_a_usadas(nombres: list[str]) -> None:
@@ -1326,6 +1334,98 @@ async def privacidad(_: Request):
 @mcp.custom_route("/salud", methods=["GET"], include_in_schema=False)
 async def salud(_: Request):
     return JSONResponse({"ok": True, "dry_run": DRY_RUN})
+
+
+# ---------------------------------------------------------------------------
+# Panel de publicaciones (opcional). Sin PANEL_USUARIO y PANEL_CLAVE_HASH no se carga nada.
+# ---------------------------------------------------------------------------
+
+PANEL = None
+
+
+async def _publicar_aprobado(pub: dict) -> str:
+    """Publica un borrador que una persona aprobó en el panel. Devuelve el ID del post."""
+    from panel import Rechazada
+    if not DRY_RUN or not pub["simulado"]:
+        raise Rechazada("Esta versión del panel solo publica en modo simulado.")
+    try:
+        page_id, token, nombre = _pagina(pub["pagina"])
+        data = {"message": pub["texto"]} if pub["texto"] else {}
+        for i, sha in enumerate(pub["fotos"]):
+            fbid = await _subir_foto(PANEL.almacen.ruta_foto(sha), page_id, token)
+            data[f"attached_media[{i}]"] = json.dumps({"media_fbid": fbid})
+        res = await _graph("POST", f"{page_id}/feed", data=data, token=token)
+    except SinRespuestaFacebook:
+        raise
+    except (ErrorFacebook, ValueError, OSError) as e:
+        raise Rechazada(str(e)) from None
+    if res.get("id"):  # la foto original ya se usó: sale de la bandeja, salvo que ahora sea otra con el mismo nombre
+        _mover_a_usadas([n for n, sha in PANEL.almacen.origenes(pub["fotos"])
+                         if (BANDEJA / n).is_file()
+                         and hashlib.sha256((BANDEJA / n).read_bytes()).hexdigest() == sha])
+    _registrar({"accion": "publicado desde el panel" + (" (simulado)" if DRY_RUN else ""), "post_id": res.get("id"),
+                "pagina": nombre, "borrador": pub["borrador_id"], "version": pub["version"],
+                "texto": pub["texto"][:200]})
+    return res.get("id")
+
+
+async def crear_borrador_con_imagenes_chat(
+    agente: str, texto: str, imagenes: EntradaArchivosChat, productos: list[int] | None = None,
+    fecha: str | None = None, pagina: Pagina = "tocoa",
+) -> str:
+    """Deja una PROPUESTA con 1 a 10 imágenes adjuntas del chat, para que una persona la apruebe en el
+    panel. No publica nada. Si el texto trae un precio, ligá el producto (ver listar_productos).
+    """
+    from panel.herramientas import resumen
+    dt = _parse_fecha(fecha) if fecha else None
+    if dt is not None and dt <= datetime.now(TZ):
+        raise ValueError(f"La fecha {fecha} ya pasó.")
+    if not 2 <= len(agente.strip()) <= 40:
+        raise ValueError("Indicá tu nombre en 'agente', por ejemplo ChatGPT.")
+    async with _archivos_chat_en_curso:
+        with TemporaryDirectory(prefix="fbmcp-chat-") as carpeta:
+            recibidas = await _recibir_archivos_chat(imagenes, Path(carpeta))
+            fotos = [await asyncio.to_thread(PANEL.almacen.guardar_foto, ruta.read_bytes())
+                     for ruta, _, _, _ in recibidas]
+    id_ = PANEL.almacen.crear_borrador(texto, pagina, agente.strip(), fotos, productos or [], dt)
+    return resumen(PANEL.almacen, PANEL.almacen.borrador(id_), ENLACE_PANEL)
+
+
+ENLACE_PANEL = f"https://{PUBLIC_HOST}" if PUBLIC_HOST else f"http://localhost:{PORT}"
+
+if os.environ.get("PANEL_USUARIO") or os.environ.get("PANEL_CLAVE_HASH"):
+    try:
+        import panel
+        PANEL = panel.activar(
+            mcp, usuario=os.environ.get("PANEL_USUARIO", ""), clave_hash=os.environ.get("PANEL_CLAVE_HASH", ""),
+            carpeta=DATA_DIR, tz=TZ, simulado=DRY_RUN, publicar=_publicar_aprobado, ruta_bandeja=_ruta_bandeja,
+            parse_fecha=_parse_fecha, enlace=ENLACE_PANEL,
+            # Solo para probar desde otro aparato de la casa, sin HTTPS. Con dominio público se ignora.
+            cookie_segura=bool(PUBLIC_HOST) or os.environ.get("PANEL_SIN_HTTPS") != "1",
+            con_demo=os.environ.get("PANEL_DEMO", "1") == "1",
+        )
+    except Exception:  # un problema del panel no debe tumbar las herramientas que ya funcionan
+        logging.getLogger("fbmcp.panel").exception("No pude encender el panel; el resto del servidor sigue.")
+
+if PANEL:
+    mcp.tool(
+        meta=META_ARCHIVOS_CHAT,
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
+    )(crear_borrador_con_imagenes_chat)
+    _anunciar_esquema(
+        "crear_borrador_con_imagenes_chat",
+        {
+            "agente": {"type": "string", "description": "Tu nombre, por ejemplo ChatGPT."},
+            "texto": {"type": "string", "description": "Texto completo del post."},
+            "imagenes": _IMAGENES,
+            "productos": {"type": "array", "items": {"type": "integer"},
+                          "description": "Opcional. Números de listar_productos. Obligatorio si el texto trae precio."},
+            "fecha": {"type": "string",
+                      "description": "Opcional. 'AAAA-MM-DD HH:MM' en hora de Honduras. Si se omite, sale al aprobarse."},
+            "pagina": _PAGINA,
+        },
+        ["agente", "texto", "imagenes"],
+    )
 
 
 if __name__ == "__main__":
