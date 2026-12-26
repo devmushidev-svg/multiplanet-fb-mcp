@@ -520,6 +520,8 @@ class Pedidos(Base):
 
 def que_falta(p: dict) -> list[tuple[str, str]]:
     """(nombre corto, pregunta para el cliente) de cada dato que falta. El precio no se le pregunta."""
+    if p["estado"] == "listo":  # ya está hecho: lo único que todavía estorba es no saber a dónde llevarlo
+        return [("Dirección", "¿A qué dirección te lo llevamos?")] if p["entrega"] == "envio" and not p["direccion"] else []
     falta = [(c.nombre, c.pregunta) for c in TIPOS[p["tipo"]][2] if c.exigido and not p["datos"].get(c.clave)]
     if p["tipo"] == "otro" and not p["detalle"]:
         falta.insert(0, ("Qué necesita", "¿Qué necesitás exactamente?"))

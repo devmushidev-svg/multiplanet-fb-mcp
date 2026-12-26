@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import io
+import secrets
 from datetime import timedelta
 
 from PIL import Image, ImageDraw, ImageFont
 
 from .datos import Almacen, iso
+from .pedidos import Pedidos
 
 
 def _dibujo(tema: str, fondo: str, color: str) -> bytes:
@@ -101,4 +103,35 @@ def cargar(a: Almacen) -> bool:
              "terminada"),
             (30, "persona", "Ejemplo", "Aprobó un borrador", "[EJEMPLO]", "terminada")):
             a._anotar(cx, tipo, actor, tarea, detalle, estado, es_ejemplo=True, creado=iso(ahora - timedelta(hours=horas)))
+    return True
+
+
+def cargar_pedidos(p: Pedidos) -> bool:
+    """Pedidos inventados, para probar (los pide probar.sh). El servidor nunca los carga solo."""
+    if p.abiertos() or p.tarifas():
+        return False
+    hoy, yo = p.local().date(), "Ejemplo"
+
+    def crear(tipo, cliente, dias=None, hora="", **mas) -> int:
+        dia = (hoy + timedelta(days=dias)).isoformat() if dias is not None else ""
+        return p.crear({"tipo": tipo, "cliente": f"{cliente} (ejemplo)", "dia": dia, "hora": hora, **mas}, yo,
+                       secrets.token_urlsafe(16))
+
+    def paso(id: int) -> None:
+        p.avanzar(id, p.pedido(id)["version"], yo, igual=True)
+
+    topper = crear("topper", "Ana", 1, "15:00", datos={"nombre": "Sofía", "edad": "5", "tema": "Mariposas"},
+                   precio_centavos=111_00, enlace="https://example.com/idea")
+    p.agregar_foto(topper, _dibujo("flores", "#fbe9ef", "#c93f6e"), "referencia", yo)
+    paso(crear("impresion", "Colegio", 0, "17:00", detalle="Guías de matemática, engrapadas", precio_centavos=222_00))
+    globos = crear("globos", "Don Luis", -1, "10:00", detalle="Arco dorado y blanco para graduación", precio_centavos=333_00)
+    p.pagar(globos, 111_00, "Transferencia", yo, secrets.token_urlsafe(16))
+    crear("documento", "Marta", detalle="Constancia de trabajo")
+    crear("flores", "Carlos", 2, "09:00", detalle="Ramo de 12 rosas rojas")
+    listo = crear("papeleria", "Rosa", 0, "18:00", detalle="20 invitaciones de cumpleaños", precio_centavos=111_00)
+    paso(listo)
+    paso(listo)
+    for nombre, desde, centavos in (("Ejemplo: carta en negro", 1, 111), ("Ejemplo: carta en negro", 50, 99),
+                                    ("Ejemplo: carta a color", 1, 999)):
+        p.guardar_tarifa(nombre, desde, centavos)
     return True

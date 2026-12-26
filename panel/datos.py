@@ -33,7 +33,6 @@ MAX_TEXTO = 5000
 MAX_FOTOS = 10
 MAX_PIXELES = 24_000_000
 MAX_VIDEO = 40 * 1024 * 1024
-DESHECHA = "Se deshizo la aprobación"
 ARREPENTIRSE = timedelta(minutes=1)  # lo aprobado «para ahora» espera esto, por si fue un error
 ATRASO_MAXIMO = timedelta(hours=2)  # más tarde que esto, una persona vuelve a decidir
 
@@ -513,7 +512,7 @@ class Almacen(Base):
             if fila["estado"] != "aprobado":
                 raise Conflicto("Ya no se puede deshacer: " + ("ya salió." if fila["estado"] == "publicado"
                                                              else f"está en «{fila['estado']}»."))
-            nueva = self._copiar(cx, fila, ("aprobado",), usuario, DESHECHA)
+            nueva = self._copiar(cx, fila, ("aprobado",), usuario, "Se deshizo la aprobación")
             self._anotar(cx, "persona", usuario, "Deshizo una aprobación", ref=("borrador", id))
         return nueva
 

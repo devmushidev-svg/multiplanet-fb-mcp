@@ -17,6 +17,10 @@ codigo="$nuevo/codigo"
 [ -s "$codigo/server.py" ] && [ -s "$codigo/panel/__init__.py" ] || {
     echo "La descarga desde GitHub está incompleta. No se cambió nada." >&2; exit 1; }
 
+# Lo único nuevo es pypdf (contar páginas). Si no se puede instalar, lo demás funciona igual.
+"$python" -c "import pypdf" 2>/dev/null || "$python" -m pip install -q --disable-pip-version-check "pypdf>=5,<8" ||
+    echo "Aviso: no se instaló pypdf. La calculadora no va a contar los PDF sola." >&2
+
 # Validar el candidato con el venv real y un entorno de prueba separado: sin panel y con panel.
 for modo in sin-panel con-panel; do
     mkdir "$sandbox/$modo"

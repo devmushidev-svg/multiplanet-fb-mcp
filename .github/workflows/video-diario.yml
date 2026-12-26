@@ -1,0 +1,34 @@
+# Arma el video del día y lo entrega al panel, donde queda por aprobar. No publica nada.
+# Solo trabaja si existe el secreto AGENTE_VIDEO (panel → Ajustes → Agentes → Video). GitHub corre los horarios
+# desde la rama principal, y los pausa si el repositorio pasa 60 días sin cambios.
+name: Video diario
+on:
+  schedule:
+    - cron: "37 13 * * *" # 7:37 a. m. en Honduras
+    - cron: "41 15 * * *" # 9:41 a. m., por si algo se atrasó
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: video-diario
+jobs:
+  video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      AGENTE_VIDEO: ${{ secrets.AGENTE_VIDEO }}
+    defaults:
+      run:
+        working-directory: video
+    steps:
+      - if: env.AGENTE_VIDEO != ''
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: env.AGENTE_VIDEO != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: env.AGENTE_VIDEO != ''
+        run: npm ci --no-audit --no-fund
+      - if: env.AGENTE_VIDEO != ''
+        run: node diario.mjs

@@ -49,7 +49,8 @@ az vm run-command invoke -g VCBOT-RG -n vcbot --command-id RunShellScript \
 
 `deploy/actualizar.sh` baja `server.py` y `panel/` juntos desde `main`, los prueba en modo simulado
 con el venv real (con y sin panel), guarda un respaldo en `/opt/fbmcp/respaldo.*`, reinicia solo `fbmcp`
-y vuelve atrás solo si no arranca. No instala dependencias nuevas; el panel no agrega ninguna.
+y vuelve atrás solo si no arranca. Si falta
+`pypdf` (cuenta páginas de PDF), intenta instalarlo; si no puede, avisa y sigue.
 
 ### Instalar en una VM nueva
 
@@ -78,22 +79,46 @@ Complementos → Agregar → **Agregar servidor MCP personalizado** → URL
 **La URL lleva el secreto: quien la tenga puede publicar en la página. No la compartas.**
 Si se filtra, cambiá `MCP_SECRET` en `.env` y reiniciá `fbmcp`.
 
-## Panel de publicaciones
+## Panel: pedidos y publicaciones
 
-Claude y ChatGPT dejan borradores, una persona los aprueba en `/panel` y el servidor publica, sin IA en ese paso.
+En `/panel` hay dos cosas: los **pedidos** que llegan por WhatsApp o al mostrador, y las **publicaciones** que preparan
+los agentes y aprueba una persona.
 
-> **Esta versión solo funciona en modo simulado** (`FB_DRY_RUN=1`). En modo real el panel queda apagado y
-> el resto del servidor sigue igual.
+> **En modo real (`FB_DRY_RUN=0`) el panel enciende solo los pedidos.** Publicaciones y agentes funcionan únicamente
+> en modo simulado (`FB_DRY_RUN=1`): todavía no publican nada de verdad.
 
-| Vista | Qué muestra |
+### Probarlo con datos inventados
+
+- **Sin instalar nada:** en GitHub, elegí la rama → botón **Code** → **Codespaces** → **Create codespace**. Al terminar
+  muestra la dirección, el usuario y la contraseña. Gasta horas de la cuota de Codespaces de la cuenta: apagalo al terminar.
+- **En una compu con Linux o Mac:** `bash probar.sh`
+- **En Windows:** los pasos de [Probar sin Facebook](#probar-sin-facebook-windows).
+
+### Pedidos
+
+| Pantalla | Para qué |
 |---|---|
-| Hoy | Qué falta aprobar, qué falló, el trabajo de hoy y la última tarea terminada de cada agente |
-| Borradores | Foto, texto y página. Se aprueba, corrige o rechaza |
-| Calendario | Lo que tiene fecha, por mes |
-| Resultados | Alcance y reacciones. Por ahora solo números de ejemplo: falta traerlos de Meta |
-| Actividad | Qué hizo cada agente, cada persona y el servidor |
+| Pedidos | Qué hay que hacer, ordenado por hora de entrega, con lo atrasado primero |
+| Anotar pedido | Pregunta lo que hace falta según el trabajo: topper, impresión, globos, flores, documentos, papelería… |
+| Ficha | Mensajes listos para el cliente, fotos, abonos, historial y hoja para imprimir |
+| Calculadora | Cuenta las páginas de un PDF y saca el precio con las tarifas del negocio. El PDF no se guarda |
+| Equipo | Un usuario para cada persona que atiende |
 
-Arriba está **Productos**: la única fuente de precios. Se edita solo en el panel, nunca por MCP.
+- **WhatsApp:** el botón abre el chat con el mensaje escrito; una persona lo manda. El panel no lee ni contesta mensajes.
+- **El equipo** ve pedidos y calculadora. No ve publicaciones, no aprueba y no cambia tarifas.
+- Las fotos de un pedido se borran a los 60 días.
+
+### Publicaciones
+
+| Pantalla | Qué muestra |
+|---|---|
+| Hoy | Qué espera una decisión, qué falló, qué sale hoy y cómo van los agentes |
+| Publicaciones | Vista previa como en Facebook. Se aprueba, corrige o rechaza, una tras otra |
+| Calendario | Lo que tiene fecha |
+| Resultados | Alcance y reacciones. Por ahora solo números de ejemplo: falta traerlos de Meta |
+| Ajustes | Productos (única fuente de precios), agentes, equipo y actividad |
+
+Al aprobar hay un minuto para **deshacer**.
 
 ### Reglas
 
@@ -126,9 +151,13 @@ investigar → escribir (una por página) → hacer imagen → revisar → **Por
 | Agente | Lo único que puede hacer |
 |---|---|
 | Investigador | Leer lo ya encontrado y entregar de 0 a 3 ideas, con enlace y cita |
-| Redactor | Entregar el texto y el encargo de la imagen |
+| Redactor | Entregar el texto, el encargo de la imagen y las frases del video |
 | Imágenes | Entregar la imagen |
 | Crítico | Decir si pasa o qué corregir |
+| Video | Una vez al día, armar con Remotion el video de una de las dos páginas |
+| Analista | Los lunes, proponer reglas según lo que se aprobó, corrigió o rechazó |
+
+En **Agentes** está, para cada uno, el encargo listo para copiar en su tarea programada y la hora sugerida.
 
 - Cada dirección (`/agente/<código>`) muestra solo esas herramientas. **Ninguna publica, programa, borra, aprueba ni
   cambia precios.** Se puede cambiar o quitar una sin tocar las demás. En la base queda solo su huella.
@@ -140,8 +169,25 @@ investigar → escribir (una por página) → hacer imagen → revisar → **Por
 - El precio lo compara el código al entregar: si no coincide con la tabla, no se guarda.
 - Si una persona corrige o rechaza el borrador mientras tanto, las tareas que faltaban se cancelan.
 
-Para probarlo sin esperar al día siguiente: **Crear las de hoy ahora**. Falta: agentes de video y de resultados, y
-avisos fuera del panel.
+Para probarlo sin esperar al día siguiente: **Crear las de hoy ahora**. Falta: resultados reales de Meta y avisos fuera
+del panel.
+
+### Video diario
+
+`video/` arma un MP4 vertical de unos 10 segundos con la foto y las frases ya revisadas (tres plantillas, sin música) y
+lo entrega como otro borrador por aprobar.
+
+```bash
+cd video && npm ci
+node diario.mjs --muestra foto.jpg   # ejemplos en video/salida, sin conectarse a nada
+AGENTE_VIDEO=<dirección del agente Video> node diario.mjs
+```
+
+`.github/workflows/video-diario.yml` lo corre solo cada mañana, pero únicamente desde la rama principal y si existe el
+secreto `AGENTE_VIDEO` en GitHub. GitHub pausa los horarios si el repositorio pasa 60 días sin cambios.
+
+**Licencia de Remotion:** es gratis para personas y empresas de hasta 3 empleados; con más hay que pagar la licencia
+de empresa ([condiciones](https://www.remotion.dev/license)).
 
 ### Variables
 
@@ -156,8 +202,7 @@ Si falta usuario o hash, el panel queda apagado. Cambiar la contraseña cierra l
 intentos fallidos hay que esperar 15 minutos.
 
 Los datos están en `DATA_DIR`: `panel-simulado.db` y `panel-fotos/`. Lo real usará otro archivo (`panel.db`),
-para que nada aprobado en una prueba salga de verdad. Para sumar WhatsApp, agregá otra entrada al final de
-`MIGRACIONES` en `panel/datos.py`; `actividad` ya puede apuntar a otros tipos de registro.
+para que nada aprobado en una prueba salga de verdad. Los pedidos van aparte.
 
 ## Probar sin Facebook (Windows)
 

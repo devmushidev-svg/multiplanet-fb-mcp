@@ -64,7 +64,7 @@ def activar(mcp, *, usuario: str, clave_hash: str, carpeta: Path, tz: ZoneInfo, 
     if not simulado:
         # Los pedidos no tocan Facebook, así que sirven ya. Las publicaciones siguen solo en modo de prueba.
         _log.warning("Panel: solo pedidos. Las publicaciones funcionan únicamente en modo simulado (FB_DRY_RUN=1).")
-        web_pedidos.registrar(web.Sitio(mcp, acceso, Marco(tz, pedidos.reloj, False), cookie_segura), pedidos)
+        web_pedidos.registrar(web.Sitio(mcp, acceso, Marco(tz, pedidos.reloj, False), cookie_segura, enlace), pedidos)
         _al_encender(mcp, pedidos)
         return Panel(pedidos, acceso)
     almacen = Almacen(carpeta, tz, simulado)
@@ -76,7 +76,7 @@ def activar(mcp, *, usuario: str, clave_hash: str, carpeta: Path, tz: ZoneInfo, 
     def avisos() -> dict[str, int]:
         return {"publicaciones": almacen.conteos().get("pendiente", 0)}
 
-    sitio = web.Sitio(mcp, acceso, Marco(tz, almacen.reloj, True, avisos), cookie_segura)
+    sitio = web.Sitio(mcp, acceso, Marco(tz, almacen.reloj, True, avisos), cookie_segura, enlace)
     web_publicaciones.registrar(sitio, almacen, publicador, cola, pedidos, parse_fecha, enlace)
     web_pedidos.registrar(sitio, pedidos)
     herramientas.registrar(mcp, almacen, ruta_bandeja, parse_fecha, enlace)

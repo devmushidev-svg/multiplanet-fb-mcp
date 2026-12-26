@@ -14,6 +14,7 @@ PERMITIDAS = {
     "redactor": {"tomar_tarea", "fallar_tarea", "entregar_texto"},
     "imagenes": {"tomar_tarea", "fallar_tarea", "entregar_imagen"},
     "critico": {"tomar_tarea", "fallar_tarea", "entregar_critica"},
+    "analista": {"tomar_tarea", "fallar_tarea", "entregar_aprendizajes"},
 }
 
 

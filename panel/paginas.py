@@ -6,6 +6,7 @@ quedan en ningún lado. Un archivo raro tumba ese proceso, no el servidor.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 
@@ -27,7 +28,7 @@ def contar(archivo) -> int:
     archivo.seek(0)
     try:
         r = subprocess.run([sys.executable, "-I", __file__], stdin=archivo, capture_output=True, text=True,
-                           timeout=SEGUNDOS, env={})
+                           timeout=SEGUNDOS, env={k: v for k, v in os.environ.items() if k == "SYSTEMROOT"})
     except subprocess.TimeoutExpired:
         raise Conflicto("Ese PDF tarda demasiado. Escribí las páginas a mano.") from None
     if r.stdout.strip() == "clave":
@@ -38,10 +39,12 @@ def contar(archivo) -> int:
 
 
 def _hijo() -> None:
-    import resource
-
     from pypdf import PdfReader
-    resource.setrlimit(resource.RLIMIT_AS, (MEMORIA, MEMORIA))
+    try:
+        import resource
+        resource.setrlimit(resource.RLIMIT_AS, (MEMORIA, MEMORIA))
+    except ImportError:  # Windows no lo tiene; allá solo se prueba
+        pass
     lector = PdfReader(sys.stdin.buffer)
     if lector.is_encrypted and not lector.decrypt(""):
         print("clave")

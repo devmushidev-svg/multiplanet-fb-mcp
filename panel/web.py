@@ -49,8 +49,10 @@ async def subir(archivos, guardar: Callable[[bytes], str]) -> list[str]:
 
 
 class Sitio:
-    def __init__(self, mcp: FastMCP, acceso: Acceso, vista: marco.Marco, cookie_segura: bool = True):
+    def __init__(self, mcp: FastMCP, acceso: Acceso, vista: marco.Marco, cookie_segura: bool = True,
+                 enlace: str = ""):
         self.mcp, self.acceso, self.vista, self.segura = mcp, acceso, vista, cookie_segura
+        self.propio = urlsplit(enlace).netloc
         # El prefijo __Host- obliga al navegador a exigir HTTPS y a no compartirla con otros dominios.
         prefijo = "__Host-" if cookie_segura else ""
         self.cookie, self.cookie_previa = f"{prefijo}panel", f"{prefijo}panel_entrada"
@@ -62,10 +64,10 @@ class Sitio:
     def _quitar_cookie(self, r: Response, nombre: str) -> None:
         r.delete_cookie(nombre, path="/", secure=self.segura, httponly=True, samesite="lax")
 
-    @staticmethod
-    def _mismo_origen(request: Request) -> None:
+    def _mismo_origen(self, request: Request) -> None:
         origen = request.headers.get("origin")
-        if origen is not None and urlsplit(origen).netloc != request.headers.get("host"):
+        # Algunos proxies cambian Host: también vale el dominio con el que se configuró el servidor.
+        if origen is not None and urlsplit(origen).netloc not in filter(None, (request.headers.get("host"), self.propio)):
             raise Prohibido
         if request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
             raise Prohibido

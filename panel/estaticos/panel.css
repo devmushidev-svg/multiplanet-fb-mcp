@@ -296,7 +296,7 @@ main:has(.flotante) { padding-bottom: 6rem; }
 .mas > * + * { margin-top: 1.125rem; }
 .pie-form { display: grid; gap: .5rem; }
 .pie-form.botones { display: flex; }
-.pie-form .principal { min-height: 54px; }
+.pie-form .principal, .pie-form .boton { min-height: 54px; }
 .resultado { background: var(--verde-suave); border-radius: 8px; padding: 1.125rem; margin-bottom: 1.5rem; }
 .resultado .cifra { font-size: 2.75rem; color: #0f4a38; }
 .pedido .elegibles label:has(.i) { flex: 1 1 calc(50% - .5rem); }

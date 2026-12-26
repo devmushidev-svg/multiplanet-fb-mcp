@@ -256,3 +256,14 @@ def test_pdf_malo(malo, motivo):
 def test_pdf_con_clave():
     with pytest.raises(Conflicto, match="contraseña"):
         paginas.contar(pdf(2, "secreta"))
+
+
+def test_lo_terminado_ya_no_pregunta(ped):
+    id = ped.crear({"tipo": "topper", "cliente": "Ana"}, "Mario", "llave-de-prueba-larga")
+    assert ped.pedido(id)["falta"]
+    for _ in range(2):
+        ped.avanzar(id, ped.pedido(id)["version"], "Mario", igual=True)
+    p = ped.pedido(id)
+    assert p["estado"] == "listo" and not p["falta"]
+    ped.cambiar(id, p["version"], {"tipo": "topper", "cliente": "Ana", "entrega": "envio"}, "Mario")
+    assert [n for n, _ in ped.pedido(id)["falta"]] == ["Dirección"]

@@ -7,7 +7,7 @@ from statistics import median
 
 from .cola import NOMBRE_TIPO, OPCIONALES, ROLES, Cola, se_puede_reintentar
 from .cola import nombre as nombre_agente
-from .datos import CORREGIBLES, DESHECHA, DIAS_LARGOS, ESTADOS, MAX_TEXTO, MESES, PAGINAS, Almacen, desde_iso, hora_12
+from .datos import CORREGIBLES, DIAS_LARGOS, ESTADOS, MAX_TEXTO, MESES, PAGINAS, Almacen, desde_iso, hora_12
 from .html import Html, h
 from .marco import DIAS, Marco, csrf, icono, nota, oculto, vacio
 from .pedidos import Pedidos
@@ -280,13 +280,14 @@ class Vistas:
                      (h("li", h("b", f"Versión {x['version']}"), f" · {x['autor']} · {self.fecha(x['creado'])}",
                         x["nota"] and h("p", x["nota"]), x["version"] != v and h("p", x["texto"], class_="texto tenue"))
                       for x in versiones)), class_="historia")
+        de_video = b["video"] and versiones[-1]["nota"].rsplit(" ", 1)[-1]
         puesto = id in cola_ and len(cola_) > 1 and h(
             "p", f"{cola_.index(id) + 1} de {len(cola_)} por revisar",
             cola_.index(id) + 1 < len(cola_) and h("a", "Saltar", href=f"/panel/revisar?despues={id}"), class_="puesto")
         return self.pagina(
             "publicaciones", self.titulo(b),
-            versiones[0]["nota"] and estado != "rechazado" and versiones[0]["nota"] != DESHECHA and
-            nota("ojo", versiones[0]["nota"]),
+            de_video and h("p", f"Es el video de la publicación {de_video}, que también te llega con foto. Podés aprobar "
+                                "una o las dos.", class_="tenue"),
             pub and pub["error"] and nota("error", pub["error"]),
             estado in ("borrador", "pendiente", "aprobado") and [nota("error", x) for x in b["revision"].problemas],
             self._critica(b),
