@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
+from .cola import NOMBRE_TIPO, ROLES, Cola, se_puede_reintentar
 from .datos import CORREGIBLES, ESTADOS, MAX_TEXTO, PAGINAS, Almacen, desde_iso
 from .html import Html, h, nodo
 from .precios import mostrar
@@ -15,6 +16,9 @@ NOMBRE_ESTADO = {
     "borrador": "Borrador", "pendiente": "Por aprobar", "aprobado": "Aprobado", "publicando": "Publicando",
     "publicado": "Publicado", "fallido": "Falló", "desconocido": "En duda", "rechazado": "Rechazado",
 }
+NOMBRE_TAREA = {"lista": "Esperando", "reservada": "En curso", "hecha": "Hecha", "fallida": "Falló",
+                "cancelada": "Ya no hace falta"}
+CLASE_TAREA = {"reservada": "a-en_curso", "hecha": "e-publicado", "fallida": "a-fallida"}
 _TRAZOS = {
     "hoy": '<path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1z"/>',
     "borradores": '<path d="M5 20h14M6 16l1-4 8.5-8.5 3 3L10 15z"/>',
@@ -42,8 +46,8 @@ def documento(titulo: str, cuerpo, refrescar: bool = False) -> Html:
 
 
 class Vistas:
-    def __init__(self, almacen: Almacen):
-        self.a = almacen
+    def __init__(self, almacen: Almacen, cola: Cola):
+        self.a, self.cola = almacen, cola
 
     # -- piezas ----------------------------------------------------------------------------
 
@@ -68,8 +72,8 @@ class Vistas:
                          for clave, nombre, ruta in SECCIONES), class_="tabs", aria_label="Secciones")
         arriba = h("header",
                    h("a", "Multiplanet", href="/panel", class_="marca"),
-                   h("div", h("a", "Productos", href="/panel/productos",
-                              aria_current="page" if seccion == "productos" else None),
+                   h("div", (h("a", n, href=f"/panel/{n.lower()}", aria_current="page" if seccion == n.lower() else None)
+                             for n in ("Productos", "Agentes")),
                      h("form", self._csrf(sesion), h("button", "Salir"), method="post", action="/panel/salir"),
                      class_="cuenta"), class_="arriba")
         return documento(titulo, [
@@ -136,6 +140,7 @@ class Vistas:
         pendientes = self.a.listar(("pendiente",))
         malos = self.a.listar(("fallido", "desconocido"))
         agentes = self.a.ultima_por_agente()
+        tareas = self.cola.tareas()
         return self.pagina(
             "hoy", "Hoy",
             h("section", h("h2", "Por aprobar", h("small", len(pendientes))),
@@ -143,6 +148,7 @@ class Vistas:
               else self.vacio("No hay nada esperando tu aprobación.")),
             h("section", h("h2", "Falló o quedó en duda", h("small", len(malos))),
               h("div", map(self.tarjeta, malos), class_="lista") if malos else self.vacio("Todo bien por aquí.")),
+            tareas and h("section", h("h2", "El trabajo de hoy"), self._tareas(sesion, tareas)),
             h("section", h("h2", "Lo último que terminó cada agente"),
               h("ul", (h("li", h("b", x["actor"]), " ", self.ejemplo(x), h("p", x["tarea"], self._ref(x)),
                          h("p", self.fecha(x["creado"]), class_="tenue")) for x in agentes), class_="agentes")
@@ -154,6 +160,63 @@ class Vistas:
         if x["ref_tipo"] != "borrador":
             return Html("")
         return nodo([" · ", h("a", f"borrador {x['ref_id']}", href=f"/panel/borradores/{x['ref_id']}")])
+
+    # -- Agentes ---------------------------------------------------------------------------
+
+    def _tareas(self, sesion, tareas: list[dict]) -> Html:
+        def fila(t: dict) -> Html:
+            return h("li",
+                     h("div", h("b", NOMBRE_TIPO[t["tipo"]]), t["pagina"] and self.etiqueta_pagina(t["pagina"]),
+                       h("span", NOMBRE_TAREA[t["estado"]], class_=f"estado {CLASE_TAREA.get(t['estado'], '')}"),
+                       t["vuelta"] > 0 and h("span", f"corrección {t['vuelta']}", class_="tenue"),
+                       t["borrador_id"] and h("a", f"borrador {t['borrador_id']}",
+                                              href=f"/panel/borradores/{t['borrador_id']}", class_="tenue"),
+                       class_="chapas"),
+                     t["error"] and h("p", t["error"], class_="malo" if t["estado"] == "fallida" else "tenue"),
+                     t["estado"] in ("lista", "reservada") and h("p", "Se espera hasta ", self.fecha(t["limite"]),
+                                                                 class_="tenue"),
+                     se_puede_reintentar(t, self.cola.hoy()) and
+                     self._boton_agentes(sesion, "Volver a intentar", "reintentar", tarea=t["id"]))
+        return h("ol", map(fila, tareas), class_="linea")
+
+    def _boton_agentes(self, sesion, texto: str, que: str, clase: str = "", **campos) -> Html:
+        return h("form", self._csrf(sesion), h("input", type="hidden", name="que", value=que),
+                 (h("input", type="hidden", name=k, value=v) for k, v in campos.items()),
+                 h("button", texto, class_=f"boton {clase}".strip()), method="post", action="/panel/agentes",
+                 data_una_vez=True)
+
+    def agentes(self, sesion, aviso=None, nueva: tuple[str, str] | None = None) -> Html:
+        encendida, direcciones, tareas = self.cola.encendida(), self.cola.direcciones(), self.cola.tareas()
+
+        def ficha(rol: str) -> Html:
+            titulo, _, hace = ROLES[rol]
+            d = direcciones.get(rol)
+            return h("li", h("b", titulo), h("p", hace),
+                     h("p", "Sin dirección: no puede entrar." if not d else
+                       f"Entró por última vez {self.fecha(d['visto'])}" if d["visto"] else
+                       "Tiene dirección, pero todavía no ha entrado.", class_="tenue"),
+                     nueva and nueva[0] == rol and h(
+                         "label", "Su dirección", h("small", "Copiala ahora: no se vuelve a mostrar. Quien la tenga "
+                                                             "puede entrar como este agente."),
+                         h("input", value=nueva[1], readonly=True, autofocus=True)),
+                     h("div", self._boton_agentes(sesion, "Cambiar dirección" if d else "Crear dirección", "direccion",
+                                                  "" if d else "principal", rol=rol),
+                       d and self._boton_agentes(sesion, "Quitar", "quitar", rol=rol), class_="acciones"))
+
+        return self.pagina(
+            "agentes", "Agentes",
+            h("section", h("h2", "Trabajo diario", h("small", "encendido" if encendida else "apagado")),
+              h("p", "Cada día a las 4:50 a. m. el servidor crea las tareas. Los agentes las toman por turno y el resultado "
+                     "llega a Por aprobar.", class_="tenue"),
+              h("div", self._boton_agentes(sesion, "Apagar", "apagar") if encendida else
+                self._boton_agentes(sesion, "Encender", "encender", "principal"),
+                not tareas and self._boton_agentes(sesion, "Crear las de hoy ahora", "crear"), class_="acciones pares")),
+            tareas and h("section", h("h2", "Hoy"), self._tareas(sesion, tareas)),
+            h("section", h("h2", "Quién puede entrar"),
+              h("p", "Cada agente tiene su propia dirección y solo ve sus herramientas. Ninguno puede publicar, aprobar ni "
+                     "cambiar precios.", class_="tenue"),
+              h("ul", map(ficha, ROLES), class_="agentes")),
+            sesion=sesion, aviso=aviso)
 
     # -- Borradores ------------------------------------------------------------------------
 
@@ -175,6 +238,16 @@ class Vistas:
                  [h("p", x, class_="nota error") for x in r.problemas],
                  [h("p", f"{mostrar(x)} coincide con la tabla de productos.", class_="nota bien") for x in r.precios_ok],
                  [h("p", x, class_="nota ojo") for x in r.avisos], class_="revision", aria_label="Revisión")
+
+    def _critica(self, b: dict) -> Html:
+        c = self.cola.critica(b["id"])
+        if not c or c["version"] != b["version"]:
+            return Html("")
+        if c["estado"] == "fallida":
+            return h("p", "El crítico no la revisó: miralo con más cuidado.", class_="nota ojo")
+        if not c["fallas"]:
+            return h("p", "El crítico no encontró errores.", class_="nota bien")
+        return h("div", h("b", "El crítico encontró:"), h("ul", (h("li", f) for f in c["fallas"])), class_="nota ojo")
 
     def detalle(self, sesion, b: dict, aviso=None) -> Html:
         id, v, estado, pub = b["id"], b["version"], b["estado"], b["publicacion"]
@@ -207,7 +280,7 @@ class Vistas:
             h("div", self.estado(estado), self.etiqueta_pagina(b["pagina"]), self.ejemplo(b), class_="chapas"),
             versiones[0]["nota"] and h("p", versiones[0]["nota"], class_="nota ojo"),
             pub and pub["error"] and h("p", pub["error"], class_="nota error"),
-            estado in ("borrador", "pendiente", "aprobado") and self._revision(b),
+            estado in ("borrador", "pendiente", "aprobado") and self._revision(b), self._critica(b),
             previa, self._acciones(sesion, b), datos, historia,
             sesion=sesion, aviso=aviso, volver="/panel/borradores",
             refrescar=estado == "publicando" or (estado == "aprobado" and pub["sale"] <= self.a.ahora()))
@@ -236,7 +309,7 @@ class Vistas:
             principal = boton("aprobar", texto if b["revision"].ok else "Corregí antes de aprobar", "principal",
                               apagado=not b["revision"].ok)
         elif estado == "borrador":
-            principal = h("p", "Todavía no está listo. Al guardarlo desde Corregir pasa a Por aprobar.", class_="tenue")
+            principal = h("p", "Todavía no está listo. Si no querés esperar, guardalo desde Corregir y pasa a Por aprobar.", class_="tenue")
         elif estado == "fallido":
             principal = boton("reintentar", "Volver a intentar", "principal")
         elif estado == "desconocido":

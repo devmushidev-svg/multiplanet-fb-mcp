@@ -60,6 +60,11 @@ a.tarjeta:hover { border-color: var(--tenue); }
 .nota.ojo { background: var(--ambar-suave); color: var(--ambar); }
 .agentes { list-style: none; margin: 0; padding: 0; display: grid; gap: .7rem; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
 .agentes li { background: var(--papel); border: 1px solid var(--linea); border-radius: var(--radio); padding: .8rem; }
+.tenue + .agentes { margin-top: .8rem; }
+.agentes li { overflow-wrap: anywhere; } .agentes label { margin-top: .7rem; } .agentes .acciones { margin: .8rem 0 0; }
+.acciones.pares { margin-top: .8rem; } .acciones.pares > form:first-child { flex: 1 1 8rem; }
+.nota ul { margin: .2rem 0 0; padding-left: 1.2rem; }
+.linea form { margin-top: .6rem; }
 
 /* Un borrador */
 .revision { margin: .6rem 0 1rem; }

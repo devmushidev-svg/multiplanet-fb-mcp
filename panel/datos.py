@@ -111,6 +111,30 @@ CREATE TABLE sesiones (
     credencial TEXT NOT NULL, vence TEXT NOT NULL
 );
 CREATE TABLE intentos (origen TEXT NOT NULL, creado TEXT NOT NULL);
+""", """
+-- Trabajo diario de los agentes (reglas en cola.py).
+CREATE TABLE tareas (
+    id INTEGER PRIMARY KEY, clave TEXT NOT NULL UNIQUE,  -- día:tipo:página:vuelta
+    dia TEXT NOT NULL, tipo TEXT NOT NULL, pagina TEXT, vuelta INTEGER NOT NULL DEFAULT 0,
+    borrador_id INTEGER REFERENCES borradores(id), version INTEGER,
+    entrada TEXT NOT NULL DEFAULT '{}', salida TEXT,
+    estado TEXT NOT NULL DEFAULT 'lista'
+        CHECK (estado IN ('lista','reservada','hecha','fallida','cancelada')),
+    intentos INTEGER NOT NULL DEFAULT 0, limite TEXT NOT NULL,  -- hasta cuándo se espera por ella
+    error TEXT, creado TEXT NOT NULL, actualizado TEXT NOT NULL
+);
+CREATE INDEX tareas_estado ON tareas(estado, tipo);
+CREATE INDEX tareas_borrador ON tareas(borrador_id);
+CREATE TABLE hallazgos (
+    id INTEGER PRIMARY KEY, tarea_id INTEGER NOT NULL REFERENCES tareas(id),
+    titulo TEXT NOT NULL, url TEXT NOT NULL, cita TEXT NOT NULL, idea TEXT NOT NULL,
+    pagina TEXT NOT NULL, publicado_en TEXT, creado TEXT NOT NULL
+);
+CREATE INDEX hallazgos_url ON hallazgos(url, creado);
+CREATE TABLE direcciones (  -- una por agente; se guarda solo la huella
+    rol TEXT PRIMARY KEY, token_sha TEXT NOT NULL UNIQUE, creado TEXT NOT NULL, visto TEXT
+);
+CREATE TABLE ajustes (clave TEXT PRIMARY KEY, valor TEXT NOT NULL);
 """]
 
 
@@ -287,12 +311,15 @@ class Almacen:
                        productos: list[int] = (), programado: datetime | None = None,
                        listo: bool = True, tipo: str = "agente", es_ejemplo: bool = False) -> int:
         with self.tx() as cx:
-            ahora = self.ahora()
-            id = cx.execute("INSERT INTO borradores (estado, es_ejemplo, creado, actualizado) VALUES (?,?,?,?)",
-                            ("pendiente" if listo else "borrador", int(es_ejemplo), ahora, ahora)).lastrowid
-            self._guardar_version(cx, id, 1, texto, pagina, autor, fotos, productos, programado)
-            self._anotar(cx, tipo, autor, "Creó un borrador", _corto(texto), ref=("borrador", id),
-                         es_ejemplo=es_ejemplo)
+            return self._crear_borrador(cx, texto, pagina, autor, fotos, productos, programado, listo, tipo, es_ejemplo)
+
+    def _crear_borrador(self, cx, texto, pagina, autor, fotos=(), productos=(), programado=None, listo=True,
+                        tipo="agente", es_ejemplo=False) -> int:
+        ahora = self.ahora()
+        id = cx.execute("INSERT INTO borradores (estado, es_ejemplo, creado, actualizado) VALUES (?,?,?,?)",
+                        ("pendiente" if listo else "borrador", int(es_ejemplo), ahora, ahora)).lastrowid
+        self._guardar_version(cx, id, 1, texto, pagina, autor, fotos, productos, programado)
+        self._anotar(cx, tipo, autor, "Creó un borrador", _corto(texto), ref=("borrador", id), es_ejemplo=es_ejemplo)
         return id
 
     def _guardar_version(self, cx, id, version, texto, pagina, autor, fotos, productos, programado, nota="") -> None:

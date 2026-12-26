@@ -672,8 +672,8 @@ _PAGINA = {
 }
 
 
-def _anunciar_esquema(nombre: str, propiedades: dict, requeridos: list[str]) -> None:
-    mcp._tool_manager._tools[nombre].parameters = {
+def _anunciar_esquema(nombre: str, propiedades: dict, requeridos: list[str], servidor: FastMCP | None = None) -> None:
+    (servidor or mcp)._tool_manager._tools[nombre].parameters = {
         "type": "object",
         "properties": propiedades,
         "required": requeridos,
@@ -1391,6 +1391,27 @@ async def crear_borrador_con_imagenes_chat(
     return resumen(PANEL.almacen, PANEL.almacen.borrador(id_), ENLACE_PANEL)
 
 
+def _recibir_imagenes_agente(servidor: FastMCP, comprobar, entregar) -> None:
+    """Agrega entregar_imagen a la dirección del agente de imágenes (la única que recibe archivos)."""
+    async def entregar_imagen(tarea_id: int, imagenes: EntradaArchivosChat) -> str:
+        """Entrega la imagen terminada de tu tarea. Pasá el archivo mismo en 'imagenes', nunca una ruta
+        /mnt/data ni sandbox:. No publica nada."""
+        if not comprobar(tarea_id):
+            return "Ya estaba entregada."
+        async with _archivos_chat_en_curso:
+            with TemporaryDirectory(prefix="fbmcp-chat-") as carpeta:
+                recibidas = await _recibir_archivos_chat(imagenes, Path(carpeta))
+                fotos = [await asyncio.to_thread(PANEL.almacen.guardar_foto, ruta.read_bytes())
+                         for ruta, _, _, _ in recibidas]
+        return entregar(tarea_id, fotos)
+
+    servidor.tool(meta=META_ARCHIVOS_CHAT, annotations=ToolAnnotations(
+        readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))(entregar_imagen)
+    _anunciar_esquema("entregar_imagen", {
+        "tarea_id": {"type": "integer", "description": "El número que te dio tomar_tarea."}, "imagenes": _IMAGENES,
+    }, ["tarea_id", "imagenes"], servidor)
+
+
 ENLACE_PANEL = f"https://{PUBLIC_HOST}" if PUBLIC_HOST else f"http://localhost:{PORT}"
 
 if os.environ.get("PANEL_USUARIO") or os.environ.get("PANEL_CLAVE_HASH"):
@@ -1399,7 +1420,7 @@ if os.environ.get("PANEL_USUARIO") or os.environ.get("PANEL_CLAVE_HASH"):
         PANEL = panel.activar(
             mcp, usuario=os.environ.get("PANEL_USUARIO", ""), clave_hash=os.environ.get("PANEL_CLAVE_HASH", ""),
             carpeta=DATA_DIR, tz=TZ, simulado=DRY_RUN, publicar=_publicar_aprobado, ruta_bandeja=_ruta_bandeja,
-            parse_fecha=_parse_fecha, enlace=ENLACE_PANEL,
+            parse_fecha=_parse_fecha, recibir_imagenes=_recibir_imagenes_agente, enlace=ENLACE_PANEL,
             # Solo para probar desde otro aparato de la casa, sin HTTPS. Con dominio público se ignora.
             cookie_segura=bool(PUBLIC_HOST) or os.environ.get("PANEL_SIN_HTTPS") != "1",
             con_demo=os.environ.get("PANEL_DEMO", "1") == "1",

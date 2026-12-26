@@ -87,7 +87,7 @@ Claude y ChatGPT dejan borradores, una persona los aprueba en `/panel` y el serv
 
 | Vista | Qué muestra |
 |---|---|
-| Hoy | Qué falta aprobar, qué falló y la última tarea terminada de cada agente |
+| Hoy | Qué falta aprobar, qué falló, el trabajo de hoy y la última tarea terminada de cada agente |
 | Borradores | Foto, texto y página. Se aprueba, corrige o rechaza |
 | Calendario | Lo que tiene fecha, por mes |
 | Resultados | Alcance y reacciones. Por ahora solo números de ejemplo: falta traerlos de Meta |
@@ -115,6 +115,33 @@ Arriba está **Productos**: la única fuente de precios. Se edita solo en el pan
 Las herramientas anteriores (`publicar_ahora`, `programar_post`…) siguen publicando directo cuando se les
 pide: no pasan por el panel. Una foto pegada en el chat de Claude no llega al servidor: subila antes a la
 bandeja o agregala desde **Corregir**.
+
+### Trabajo diario de los agentes
+
+En **Agentes** (arriba en el panel) se enciende el trabajo diario y se crea una dirección para cada agente. Viene
+apagado. Con él encendido, el servidor crea las tareas a las 4:50 a. m. y las va pasando:
+
+investigar → escribir (una por página) → hacer imagen → revisar → **Por aprobar** → una persona
+
+| Agente | Lo único que puede hacer |
+|---|---|
+| Investigador | Leer lo ya encontrado y entregar de 0 a 3 ideas, con enlace y cita |
+| Redactor | Entregar el texto y el encargo de la imagen |
+| Imágenes | Entregar la imagen |
+| Crítico | Decir si pasa o qué corregir |
+
+- Cada dirección (`/agente/<código>`) muestra solo esas herramientas. **Ninguna publica, programa, borra, aprueba ni
+  cambia precios.** Se puede cambiar o quitar una sin tocar las demás. En la base queda solo su huella.
+- **En una tarea automática conectá solo la dirección del agente, nunca `/mcp/<MCP_SECRET>`:** esa sí publica directo.
+- Cada agente llama `tomar_tarea`, trabaja y entrega. Tiene 45 minutos; si no entrega, se ofrece una vez más.
+- Si nadie toma una tarea en 2 horas o el agente falla, la cadena sigue sin él y queda anotado. Sin redactor no hay
+  borrador: se puede volver a intentar desde el panel.
+- El crítico puede pedir hasta 2 correcciones; después la pieza llega a la persona con sus notas.
+- El precio lo compara el código al entregar: si no coincide con la tabla, no se guarda.
+- Si una persona corrige o rechaza el borrador mientras tanto, las tareas que faltaban se cancelan.
+
+Para probarlo sin esperar al día siguiente: **Crear las de hoy ahora**. Falta: agentes de video y de resultados, y
+avisos fuera del panel.
 
 ### Variables
 

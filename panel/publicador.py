@@ -20,7 +20,8 @@ class Publicador:
     Cualquier otra cosa (tiempo agotado, corte, error raro) queda en «desconocido» y no se reintenta."""
 
     def __init__(self, almacen: Almacen, publicar: Callable[[dict], Awaitable[str]],
-                 espera: float = 180, cada: float = 15):
+                 espera: float = 180, cada: float = 15, antes: Callable[[], None] | None = None):
+        self.antes = antes  # el mantenimiento de la cola de tareas
         self.almacen, self.publicar, self.espera, self.cada = almacen, publicar, espera, cada
         self._aviso = asyncio.Event()
         self._bucle: asyncio.AbstractEventLoop | None = None
@@ -54,6 +55,11 @@ class Publicador:
         self.almacen.recuperar()
         while True:
             self._aviso.clear()
+            try:
+                if self.antes:
+                    self.antes()
+            except Exception:
+                _log.exception("falló una vuelta de la cola de tareas")
             try:
                 await self.una_vuelta()
             except Exception:

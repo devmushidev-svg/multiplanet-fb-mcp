@@ -18,6 +18,7 @@ from starlette.responses import FileResponse, HTMLResponse, RedirectResponse, Re
 
 from . import vistas
 from .acceso import DURACION, Acceso, Bloqueado
+from .cola import Cola
 from .datos import ESTADOS, Almacen, Conflicto, NoExiste
 from .precios import a_centavos
 from .publicador import Publicador
@@ -35,6 +36,10 @@ AVISOS = {
     "corregido": ("bien", "Guardado. Quedó por aprobar."), "rechazado": ("bien", "Rechazado. No se va a publicar."),
     "reintento": ("bien", "Listo: revisalo y aprobalo de nuevo."), "aclarado": ("bien", "Anotado."),
     "producto": ("bien", "Producto guardado."),
+    "encendido": ("bien", "Encendido. Las tareas se crean solas cada día."),
+    "apagado": ("bien", "Apagado. No se crean tareas nuevas."),
+    "creadas": ("bien", "Listo: el investigador ya tiene su tarea."), "ya-creadas": ("ojo", "Las de hoy ya existen."),
+    "quitada": ("bien", "Listo: ese agente ya no puede entrar."), "otra": ("bien", "Vuelve a estar lista."),
 }
 _log = logging.getLogger("fbmcp.panel")
 
@@ -43,9 +48,9 @@ class Prohibido(Exception):
     pass
 
 
-def registrar(mcp: FastMCP, almacen: Almacen, acceso: Acceso, publicador: Publicador,
-              parse_fecha: Callable[[str], datetime], cookie_segura: bool = True) -> None:
-    ver = vistas.Vistas(almacen)
+def registrar(mcp: FastMCP, almacen: Almacen, acceso: Acceso, publicador: Publicador, cola: Cola,
+              parse_fecha: Callable[[str], datetime], enlace: str, cookie_segura: bool = True) -> None:
+    ver = vistas.Vistas(almacen, cola)
     # El prefijo __Host- obliga al navegador a exigir HTTPS y a no compartirla con otros dominios.
     prefijo = "__Host-" if cookie_segura else ""
     cookie_sesion, cookie_previa = f"{prefijo}panel", f"{prefijo}panel_entrada"
@@ -297,6 +302,32 @@ def registrar(mcp: FastMCP, almacen: Almacen, acceso: Acceso, publicador: Public
         foto = await subir([form.get("foto")])
         almacen.guardar_producto(str(form.get("nombre", "")), a_centavos(precio), foto[0] if foto else None, *fechas,
                                  activo=id is None or form.get("activo") == "1", id=id, usuario=sesion["usuario"])
+
+    # -- agentes ---------------------------------------------------------------------------
+
+    @ruta("/panel/agentes", ["GET", "POST"])
+    async def agentes(request: Request, sesion, form=None):
+        if form is None:
+            return pagina(ver.agentes(sesion, aviso_de(request)))
+        que, rol, usuario = str(form.get("que", "")), str(form.get("rol", "")), sesion["usuario"]
+        try:
+            if que == "direccion":  # se muestra una sola vez: en la base queda solo la huella
+                codigo = cola.nueva_direccion(rol, usuario)
+                return pagina(ver.agentes(sesion, nueva=(rol, f"{enlace}/agente/{codigo}")))
+            if que == "quitar":
+                cola.quitar_direccion(rol, usuario)
+                return ir("/panel/agentes", "quitada")
+            if que in ("encender", "apagar"):
+                cola.encender(que == "encender", usuario)
+                return ir("/panel/agentes", "encendido" if que == "encender" else "apagado")
+            if que == "crear":
+                return ir("/panel/agentes", "creadas" if cola.crear_hoy(usuario) else "ya-creadas")
+            if que == "reintentar" and re.fullmatch(r"\d{1,9}", str(form.get("tarea", ""))):
+                cola.reintentar(int(form["tarea"]), usuario)
+                return ir("/panel/agentes", "otra")
+            raise Conflicto("Esa acción no existe.")
+        except Conflicto as e:
+            return pagina(ver.agentes(sesion, ("error", str(e))), 409)
 
     # -- archivos --------------------------------------------------------------------------
 

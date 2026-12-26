@@ -6,6 +6,8 @@
     web.py/vistas.py pantallas; lo único que puede aprobar
     herramientas.py  herramientas MCP; ninguna aprueba
     publicador.py    publica lo aprobado cuando toca
+    cola.py          el trabajo diario de los agentes: quién sigue, reintentos y fallos
+    agentes.py       una dirección MCP por agente, cada una con sus permisos
 """
 
 from __future__ import annotations
@@ -19,8 +21,11 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import demo, herramientas, web
+from starlette.routing import Route
+
+from . import agentes, demo, herramientas, web
 from .acceso import Acceso, hash_valido
+from .cola import Cola
 from .datos import Almacen
 from .publicador import Publicador, Rechazada
 
@@ -33,12 +38,13 @@ class Panel:
     almacen: Almacen
     acceso: Acceso
     publicador: Publicador
+    cola: Cola
 
 
 def activar(mcp, *, usuario: str, clave_hash: str, carpeta: Path, tz: ZoneInfo, simulado: bool,
             publicar: Callable[[dict], Awaitable[str]], ruta_bandeja: Callable[[str], Path],
-            parse_fecha: Callable[[str], datetime], enlace: str = "", cookie_segura: bool = True,
-            con_demo: bool = True) -> Panel | None:
+            parse_fecha: Callable[[str], datetime], recibir_imagenes: Callable, enlace: str = "",
+            cookie_segura: bool = True, con_demo: bool = True) -> Panel | None:
     """Enciende el panel sobre un servidor FastMCP. Si algo no está bien configurado devuelve None
     y no toca nada: el resto del servidor sigue igual."""
     if not simulado:
@@ -51,27 +57,31 @@ def activar(mcp, *, usuario: str, clave_hash: str, carpeta: Path, tz: ZoneInfo, 
     almacen = Almacen(carpeta, tz, simulado)
     if con_demo:
         demo.cargar(almacen)
-    panel = Panel(almacen, Acceso(almacen, usuario.strip(), clave_hash), Publicador(almacen, publicar))
-    web.registrar(mcp, almacen, panel.acceso, panel.publicador, parse_fecha, cookie_segura)
+    cola = Cola(almacen)
+    panel = Panel(almacen, Acceso(almacen, usuario.strip(), clave_hash),
+                  Publicador(almacen, publicar, antes=cola.vuelta), cola)
+    web.registrar(mcp, almacen, panel.acceso, panel.publicador, cola, parse_fecha, enlace, cookie_segura)
     herramientas.registrar(mcp, almacen, ruta_bandeja, parse_fecha, enlace)
     mcp._mcp_server.instructions = (mcp._mcp_server.instructions or "") + herramientas.INSTRUCCIONES
-    _con_publicador(mcp, panel.publicador)
+    _al_encender(mcp, panel, recibir_imagenes)
     return panel
 
 
-def _con_publicador(mcp, publicador: Publicador) -> None:
-    """El publicador corre mientras el servidor web está encendido. (El `lifespan` de FastMCP no
-    sirve para esto: en modo stateless se ejecuta en cada petición.)"""
+def _al_encender(mcp, panel: Panel, recibir_imagenes: Callable) -> None:
+    """El publicador y las direcciones de los agentes viven mientras el servidor web está encendido.
+    (El `lifespan` de FastMCP no sirve para esto: en modo stateless se ejecuta en cada petición.)"""
     original = mcp.streamable_http_app
 
     def app():
         aplicacion = original()
+        puerta = agentes.Puerta(panel.cola, mcp.settings.transport_security, recibir_imagenes)
+        aplicacion.router.routes.append(Route("/agente/{token}", endpoint=puerta))
         vida_anterior = aplicacion.router.lifespan_context
 
         @contextlib.asynccontextmanager
         async def vida(a):
-            async with vida_anterior(a) as estado:
-                tarea = asyncio.create_task(publicador.correr())
+            async with vida_anterior(a) as estado, puerta.abierta():
+                tarea = asyncio.create_task(panel.publicador.correr())
                 try:
                     yield estado
                 finally:
