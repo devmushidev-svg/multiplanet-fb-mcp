@@ -1350,17 +1350,23 @@ async def _publicar_aprobado(pub: dict) -> str:
         raise Rechazada("Esta versión del panel solo publica en modo simulado.")
     try:
         page_id, token, nombre = _pagina(pub["pagina"])
-        data = {"message": pub["texto"]} if pub["texto"] else {}
-        for i, sha in enumerate(pub["fotos"]):
-            fbid = await _subir_foto(PANEL.almacen.ruta_foto(sha), page_id, token)
-            data[f"attached_media[{i}]"] = json.dumps({"media_fbid": fbid})
-        res = await _graph("POST", f"{page_id}/feed", data=data, token=token)
+        if pub["video"]:  # la foto es solo la portada en el panel
+            with PANEL.almacen.ruta_video(pub["video"]["sha"]).open("rb") as archivo:
+                res = await _graph("POST", f"{page_id}/videos", data={"description": pub["texto"]},
+                                   files={"source": ("video.mp4", archivo, "video/mp4")}, token=token,
+                                   base=GRAPH_VIDEO_URL, timeout=900)
+        else:
+            data = {"message": pub["texto"]} if pub["texto"] else {}
+            for i, sha in enumerate(pub["fotos"]):
+                fbid = await _subir_foto(PANEL.almacen.ruta_foto(sha), page_id, token)
+                data[f"attached_media[{i}]"] = json.dumps({"media_fbid": fbid})
+            res = await _graph("POST", f"{page_id}/feed", data=data, token=token)
     except SinRespuestaFacebook:
         raise
     except (ErrorFacebook, ValueError, OSError) as e:
         raise Rechazada(str(e)) from None
     if res.get("id"):  # la foto original ya se usó: sale de la bandeja, salvo que ahora sea otra con el mismo nombre
-        _mover_a_usadas([n for n, sha in PANEL.almacen.origenes(pub["fotos"])
+        _mover_a_usadas([n for n, sha in PANEL.almacen.origenes([] if pub["video"] else pub["fotos"])
                          if (BANDEJA / n).is_file()
                          and hashlib.sha256((BANDEJA / n).read_bytes()).hexdigest() == sha])
     _registrar({"accion": "publicado desde el panel" + (" (simulado)" if DRY_RUN else ""), "post_id": res.get("id"),
@@ -1428,7 +1434,7 @@ if os.environ.get("PANEL_USUARIO") or os.environ.get("PANEL_CLAVE_HASH"):
     except Exception:  # un problema del panel no debe tumbar las herramientas que ya funcionan
         logging.getLogger("fbmcp.panel").exception("No pude encender el panel; el resto del servidor sigue.")
 
-if PANEL:
+if PANEL and PANEL.almacen:  # en modo real el panel es solo para pedidos
     mcp.tool(
         meta=META_ARCHIVOS_CHAT,
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),

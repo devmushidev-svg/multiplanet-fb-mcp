@@ -5,7 +5,7 @@ import re
 
 import pytest
 from conftest import SECRETO, foto
-from test_servidor import anonimo, app, csrf, entrar, mcp, sin_intentos, web  # noqa: F401
+from test_servidor import mcp
 
 import server
 
@@ -28,21 +28,21 @@ def llamar(c, camino, herramienta, **args):
     return not r.get("isError", False), r["content"]
 
 
-def direccion(web, rol):  # noqa: F811
+def direccion(web, rol):
     r = web.enviar("/panel/agentes", que="direccion", rol=rol)
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
     return re.search(r"https://panel\.example(/agente/[\w-]{40,})", r.text).group(1)
 
 
 @pytest.fixture
-def caminos(web):  # noqa: F811
+def caminos(web):
     with server.PANEL.almacen.tx() as cx:
         cx.execute("DELETE FROM hallazgos")
         cx.execute("DELETE FROM tareas")
     return {rol: direccion(web, rol) for rol in PERMITIDAS}
 
 
-def test_cada_direccion_muestra_solo_lo_suyo(web, caminos):  # noqa: F811
+def test_cada_direccion_muestra_solo_lo_suyo(web, caminos):
     for rol, camino in caminos.items():
         assert {t["name"] for t in pedir(web, camino, "tools/list")[1]["tools"]} == PERMITIDAS[rol]
         for prohibida in ("publicar_ahora", "programar_post", "borrar_post", "crear_borrador", "entregar_texto"):
@@ -51,7 +51,7 @@ def test_cada_direccion_muestra_solo_lo_suyo(web, caminos):  # noqa: F811
                 assert not bien and "Unknown tool" in contenido[0]["text"]
 
 
-def test_codigos_malos_viejos_y_quitados(web, anonimo, caminos):  # noqa: F811
+def test_codigos_malos_viejos_y_quitados(web, anonimo, caminos):
     for malo in ("x", SECRETO, "a" * 43):
         assert pedir(anonimo, f"/agente/{malo}", "tools/list")[0] == 404
     viejo, nuevo = caminos["critico"], direccion(web, "critico")
@@ -66,14 +66,14 @@ def test_codigos_malos_viejos_y_quitados(web, anonimo, caminos):  # noqa: F811
     assert codigo.encode() not in server.PANEL.almacen.ruta.read_bytes()
 
 
-def test_la_pagina_de_agentes_exige_sesion_y_csrf(anonimo, web):  # noqa: F811
+def test_la_pagina_de_agentes_exige_sesion_y_csrf(anonimo, web):
     assert web.post("/panel/agentes", data={"que": "direccion", "rol": "critico"}).status_code == 403
     assert web.enviar("/panel/agentes", que="direccion", rol="jefe").status_code == 409
     anonimo.cookies.clear()
     assert anonimo.get("/panel/agentes").status_code == 303
 
 
-def test_un_dia_completo_por_http(web, caminos, monkeypatch):  # noqa: F811
+def test_un_dia_completo_por_http(web, caminos, monkeypatch):
     async def recibir(imagenes, carpeta):
         (carpeta / "a.png").write_bytes(foto("green"))
         return [(carpeta / "a.png", 1, 60, 40)]
@@ -109,14 +109,14 @@ def test_un_dia_completo_por_http(web, caminos, monkeypatch):  # noqa: F811
     b = server.PANEL.almacen.listar(("pendiente",))[0]
     detalle = web.get(f"/panel/borradores/{b['id']}").text
     assert "no encontró errores" in detalle and "<b>a todos" not in detalle
-    assert "Terminó: revisar" in web.get("/panel/actividad").text and "El trabajo de hoy" in web.get("/panel").text
+    assert "Terminó: revisar" in web.get("/panel/actividad").text and "Ver paso por paso" in web.get("/panel").text
 
 
-def test_el_esquema_de_imagenes_es_el_de_chatgpt(web, caminos):  # noqa: F811
+def test_el_esquema_de_imagenes_es_el_de_chatgpt(web, caminos):
     t = next(x for x in pedir(web, caminos["imagenes"], "tools/list")[1]["tools"] if x["name"] == "entregar_imagen")
     assert t["_meta"]["openai/fileParams"] == ["imagenes"]
     assert t["inputSchema"]["$defs"]["OpenAIFile"]["additionalProperties"] is False
 
 
-def test_la_direccion_principal_no_cambia(web):  # noqa: F811
+def test_la_direccion_principal_no_cambia(web):
     assert mcp(web, "tomar_tarea")[0] is False

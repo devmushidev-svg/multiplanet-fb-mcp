@@ -10,47 +10,11 @@ import time
 
 import httpx
 import pytest
-from conftest import CLAVE, RAIZ, SECRETO, foto
-from starlette.testclient import TestClient
+from conftest import CLAVE, RAIZ, SECRETO, csrf, entrar, foto
 
 import server
 
 ANTES = json.loads((RAIZ / "tests/herramientas_anteriores.json").read_text(encoding="utf-8"))
-BASE = "https://panel.example"
-
-
-@pytest.fixture(scope="module")
-def app():
-    aplicacion = server.mcp.streamable_http_app()
-    with TestClient(aplicacion, base_url=BASE, follow_redirects=False):  # enciende también el publicador
-        yield aplicacion
-
-
-@pytest.fixture(autouse=True)
-def sin_intentos():
-    with server.PANEL.almacen.tx() as cx:
-        cx.execute("DELETE FROM intentos")
-
-
-@pytest.fixture
-def anonimo(app):
-    return TestClient(app, base_url=BASE, follow_redirects=False)
-
-
-def csrf(html):
-    return re.search(r'name="csrf" value="([^"]+)"', html).group(1)
-
-
-def entrar(c, clave=CLAVE, usuario="mario"):
-    return c.post("/panel/entrar", data={"csrf": csrf(c.get("/panel/entrar").text), "usuario": usuario, "clave": clave})
-
-
-@pytest.fixture
-def web(anonimo):
-    assert entrar(anonimo).status_code == 303
-    anonimo.token = csrf(anonimo.get("/panel").text)
-    anonimo.enviar = lambda ruta, **d: anonimo.post(ruta, data={"csrf": anonimo.token, **d})
-    return anonimo
 
 
 def mcp(c, herramienta, _origen="https://claude.ai", **args):
@@ -94,10 +58,10 @@ def test_entrar_cookie_y_salir(anonimo):
     galleta = next(v for v in r.headers.get_list("set-cookie") if v.startswith("__Host-panel="))
     assert all(x in galleta for x in ("HttpOnly", "Secure", "SameSite=lax", "Path=/"))
     pagina = anonimo.get("/panel")
-    assert pagina.status_code == 200 and "Modo simulado" in pagina.text
+    assert pagina.status_code == 200 and "Modo de prueba" in pagina.text
     assert "default-src 'none'" in pagina.headers["content-security-policy"]
     vieja = anonimo.cookies["__Host-panel"]
-    anonimo.post("/panel/salir", data={"csrf": csrf(pagina.text)})
+    anonimo.post("/panel/salir", data={"csrf": csrf(anonimo.get("/panel/ajustes").text)})
     anonimo.cookies.set("__Host-panel", vieja, domain="panel.example")
     assert anonimo.get("/panel").status_code == 303  # la sesión se cierra en el servidor, no solo en el navegador
 
@@ -147,7 +111,7 @@ def test_recorrido_completo(web):
     id = nuevo(web, "Ramo a L 999", productos=[pid], imagenes=["ramo.png"], pagina="floristeria")
     assert "NO SE PUEDE APROBAR" in mcp(web, "leer_borrador", borrador_id=id)[1]
     ruta = f"/panel/borradores/{id}"
-    assert "Corregí antes de aprobar" in web.get(ruta).text
+    assert "Corregir para poder aprobar" in web.get(ruta).text
     r = web.enviar(f"{ruta}/aprobar", version=1)
     assert r.status_code == 409 and "no coincide" in r.text and estado(id) == "pendiente"
 
@@ -266,12 +230,12 @@ def test_agente_que_corrige_anula_la_aprobacion(web):
     assert estado(id) == "pendiente"
 
 
-def test_actividad_en_hoy(web):
+def test_actividad(web):
     mcp(web, "registrar_actividad", agente="ChatGPT", tarea="Tarea vieja")
     mcp(web, "registrar_actividad", agente="chatgpt", tarea="Tarea nueva")
     mcp(web, "registrar_actividad", agente="ChatGPT", tarea="Tarea a medias", estado="en_curso")
-    hoy = web.get("/panel").text
-    assert "Tarea nueva" in hoy and "Tarea vieja" not in hoy and "Tarea a medias" not in hoy
+    todo = web.get("/panel/actividad").text
+    assert todo.index("Tarea a medias") < todo.index("Tarea nueva") < todo.index("Tarea vieja")
 
 
 def test_borrador_con_imagen_de_chatgpt(web, monkeypatch):
@@ -326,13 +290,21 @@ HASH = {"PANEL_USUARIO": "mario", "PANEL_CLAVE_HASH": os.environ["PANEL_CLAVE_HA
 
 
 @pytest.mark.parametrize("extra", [
-    {}, {"PANEL_USUARIO": "mario"}, {"PANEL_USUARIO": "mario", "PANEL_CLAVE_HASH": "clave-en-texto-plano"},
-    {**HASH, "FB_DRY_RUN": "0", "FB_PAGE_ID": "1", "FB_PAGE_TOKEN": "inventado"}])
+    {}, {"PANEL_USUARIO": "mario"}, {"PANEL_USUARIO": "mario", "PANEL_CLAVE_HASH": "clave-en-texto-plano"}])
 def test_panel_apagado_y_lo_demas_igual(tmp_path, extra):
     r = correr(DATA_DIR=str(tmp_path), **extra)
     assert r["panel"] is False and r["tools"] == sorted(ANTES) and not r["instrucciones"]
     assert not any(x.startswith("/panel") for x in r["rutas"])
     assert not list(tmp_path.glob("*.db"))
+
+
+def test_en_modo_real_solo_hay_pedidos(tmp_path):
+    """Con Facebook de verdad no existe ninguna ruta ni herramienta que pueda publicar desde el panel."""
+    r = correr(DATA_DIR=str(tmp_path), **HASH, FB_DRY_RUN="0", FB_PAGE_ID="1", FB_PAGE_TOKEN="inventado")
+    assert r["panel"] is True and r["tools"] == sorted(ANTES) and not r["instrucciones"]
+    rutas = {x for x in r["rutas"] if x.startswith(("/panel", "/agente"))}
+    assert "/panel/pedidos" in rutas and not any(re.search("borrador|revisar|agente|producto|video|calendario", x) for x in rutas)
+    assert [x.name for x in tmp_path.glob("*.db")] == ["pedidos.db"]
 
 
 def test_panel_encendido(tmp_path):

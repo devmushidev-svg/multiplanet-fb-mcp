@@ -19,7 +19,8 @@ from PIL import Image as PILImage
 from pydantic import BaseModel, Field
 from starlette.responses import PlainTextResponse
 
-from .cola import ROLES, Cola
+from . import taller
+from .cola import Cola
 from .datos import MAX_TEXTO
 
 LEE = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
@@ -33,18 +34,21 @@ COMUN = (
 )
 INSTRUCCIONES = {
     "investigador": (
-        "Sos el investigador de una tienda de regalos y globos (página 'tocoa') y su floristería (página 'floristeria') "
-        "en Honduras. Leé primero leer_hallazgos para no repetir. Hacé como máximo 15 búsquedas y entregá de 0 a 3 ideas "
+        "Sos el investigador de Multiplanet, un negocio familiar en Tocoa, Honduras. La página 'tocoa' es la tienda: "
+        "papelería, impresiones y copias, computadoras y su reparación, trámites y útiles. La página 'floristeria' vende "
+        "flores, globos, regalos y detalles. Respetá los aprendizajes: son reglas del negocio. Leé primero leer_hallazgos para no repetir. Hacé como máximo 15 búsquedas y entregá de 0 a 3 ideas "
         "que la tienda pueda hacer con sus propios productos y su propia gente. Cada una lleva el enlace de una página que "
         "abriste hoy y una cita textual. Copiar un video ajeno no sirve: explicá la idea y cómo adaptarla. Si no hay nada "
         "bueno, entregá cero hallazgos; si no pudiste mirar ninguna fuente, usá fallar_tarea."
     ),
     "redactor": (
         "Escribís las publicaciones en español de Honduras: cálido, corto y claro, sin sonar a anuncio genérico. No repitás "
-        "ideas ni frases de ultimos_textos y respetá rechazos_recientes. Podés usar un hallazgo o ninguno. Solo mencioná "
+        "ideas ni frases de ultimos_textos y respetá aprendizajes y rechazos_recientes: son lo que ya "
+        "se sabe que funciona o no. Podés usar un hallazgo o ninguno. Solo mencioná "
         "precios de la lista de productos, escritos como 'L 350.00', y poné el número del producto en 'productos'. No "
         "prometás descuentos, entregas ni existencias que no estén en los datos. En encargo_imagen describí la escena, sin "
-        "precio ni texto. Si vienen fallas_por_corregir, arreglá solo eso."
+        "precio ni texto. En frases_video poné de 2 a 4 frases cortas (hasta 60 letras) que cuenten lo mismo en un video: la "
+        "primera muestra el problema o el deseo del cliente y la última dice qué hacer, por ejemplo escribir. Si vienen fallas_por_corregir, arreglá solo eso."
     ),
     "imagenes": (
         "Hacés la imagen que pide encargo_imagen. Si la tarea trae foto del producto, ese producto no puede cambiar de "
@@ -54,8 +58,17 @@ INSTRUCCIONES = {
     "critico": (
         "Revisás una publicación con ojos nuevos antes de que la vea la persona que decide. Buscá errores concretos: "
         "ortografía, datos que no salen de los productos ligados, promesas inventadas, imagen que no corresponde al texto o "
-        "cambia el producto, texto deforme dentro de la imagen, manos o flores raras. Cada falla dice qué está mal y dónde. "
+        "cambia el producto, texto deforme dentro de la imagen, manos o flores raras. Revisá también "
+        "frases_video, que se leen en un video. Cada falla dice qué está mal y dónde. "
         "No opinés sobre si va a gustar ni pidás cambios por gusto personal. Si no hay fallas graves, pasa."
+    ),
+    "analista": (
+        "Mirás qué hizo la persona con cada propuesta de las últimas 4 semanas: qué aprobó, qué rechazó y por qué, y qué "
+        "cambió a mano (antes_de_la_correccion contra texto). Buscá lo que se repite y convertilo en reglas que el redactor "
+        "pueda aplicar mañana, por ejemplo «No usar más de un emoji». Cada regla necesita al menos 2 borradores que la "
+        "muestren. No saqués conclusiones de un solo caso ni inventés motivos. Si resultados viene vacío, no digás nada "
+        "sobre qué funciona en Facebook: todavía no se sabe. Volvé a poner los aprendizajes_actuales del analista que sigan "
+        "siendo ciertos, porque tu entrega los reemplaza. Entregar cero está bien."
     ),
 }
 
@@ -72,6 +85,12 @@ class Hallazgo(BaseModel):
     idea: str = Field(min_length=10, max_length=500, description="Cómo lo haría la tienda, con lo suyo.")
     pagina: Literal["tocoa", "floristeria"]
     publicado_en: str | None = Field(None, description="AAAA-MM-DD. Vacío si no se sabe; no la inventés.")
+
+
+class Aprendizaje(BaseModel):
+    texto: str = Field(min_length=10, max_length=300, description="Una regla que el redactor pueda aplicar.")
+    pagina: Literal["tocoa", "floristeria"] | None = Field(None, description="Vacío si vale para las dos.")
+    evidencia: list[int] = Field(description="Números de los borradores que lo muestran. Al menos 2.")
 
 
 def _reducida(ruta) -> Image:
@@ -128,7 +147,8 @@ def servidor(rol: str, cola: Cola, seguridad: TransportSecuritySettings | None, 
         @mcp.tool(annotations=ENTREGA)
         async def entregar_texto(tarea_id: int, texto: Annotated[str, Field(min_length=10, max_length=MAX_TEXTO)],
                                  encargo_imagen: Annotated[str, Field(min_length=10, max_length=1500)],
-                                 productos: list[int]) -> str:
+                                 productos: list[int],
+                                 frases_video: Annotated[list[str], Field(max_length=4)] = []) -> str:
             """Entrega el texto. Si un precio no coincide con la tabla no se guarda: corregilo y volvé a entregar.
 
             Args:
@@ -136,8 +156,9 @@ def servidor(rol: str, cola: Cola, seguridad: TransportSecuritySettings | None, 
                 texto: La publicación completa, lista para leer.
                 encargo_imagen: Qué debe mostrar la imagen. Sin precios ni textos.
                 productos: Números de los productos que menciona el texto. [] si no menciona ninguno.
+                frases_video: De 2 a 4 frases de hasta 60 letras, en orden, para el video corto.
             """
-            return cola.entregar_texto(rol, tarea_id, texto, encargo_imagen, productos)
+            return cola.entregar_texto(rol, tarea_id, texto, encargo_imagen, productos, frases_video)
 
     elif rol == "imagenes":
         recibir_imagenes(mcp, lambda id: cola.comprobar(rol, id), lambda id, fotos: cola.entregar_imagen(rol, id, fotos))
@@ -150,6 +171,12 @@ def servidor(rol: str, cola: Cola, seguridad: TransportSecuritySettings | None, 
             Después de dos correcciones decide la persona, con tus notas a la vista."""
             return cola.entregar_critica(rol, tarea_id, veredicto, fallas, arreglar)
 
+    elif rol == "analista":
+        @mcp.tool(annotations=ENTREGA)
+        async def entregar_aprendizajes(tarea_id: int, aprendizajes: list[Aprendizaje]) -> str:
+            """Entrega de 0 a 5 reglas con sus pruebas. Reemplaza las que habías dejado antes."""
+            return cola.entregar_aprendizajes(rol, tarea_id, [x.model_dump() for x in aprendizajes])
+
     return mcp
 
 
@@ -158,7 +185,7 @@ class Puerta:
 
     def __init__(self, cola: Cola, seguridad: TransportSecuritySettings | None, recibir_imagenes: Callable):
         self.cola, self.gestores = cola, {}
-        for rol in ROLES:
+        for rol in INSTRUCCIONES:
             mcp = servidor(rol, cola, seguridad, recibir_imagenes)
             mcp.streamable_http_app()  # crea el gestor de sesiones
             self.gestores[rol] = mcp.session_manager
@@ -171,7 +198,9 @@ class Puerta:
             yield
 
     async def __call__(self, scope, receive, send) -> None:
-        rol = self.cola.rol_de(scope["path_params"]["token"])
-        if rol is None:
+        rol, resto = self.cola.rol_de(scope["path_params"]["token"]), scope["path_params"].get("resto", "")
+        if rol == "video":
+            return await taller.atender(self.cola, resto)(scope, receive, send)
+        if rol is None or resto:
             return await PlainTextResponse("No existe.", 404)(scope, receive, send)
         await self.gestores[rol].handle_request(scope, receive, send)

@@ -1,92 +1,33 @@
-"""Las pantallas del panel (HTML). Solo muestran: las reglas están en datos.py."""
+"""Las pantallas de publicaciones, agentes y productos (HTML). Solo muestran: las reglas están en datos.py."""
 
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from statistics import median
 
-from .cola import NOMBRE_TIPO, ROLES, Cola, se_puede_reintentar
-from .datos import CORREGIBLES, ESTADOS, MAX_TEXTO, PAGINAS, Almacen, desde_iso
-from .html import Html, h, nodo
+from .cola import NOMBRE_TIPO, OPCIONALES, ROLES, Cola, se_puede_reintentar
+from .cola import nombre as nombre_agente
+from .datos import CORREGIBLES, DESHECHA, DIAS_LARGOS, ESTADOS, MAX_TEXTO, MESES, PAGINAS, Almacen, desde_iso, hora_12
+from .html import Html, h
+from .marco import DIAS, Marco, csrf, icono, nota, oculto, vacio
+from .pedidos import Pedidos
 from .precios import mostrar
 
-DIAS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
-MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",
-         "octubre", "noviembre", "diciembre")
 NOMBRE_ESTADO = {
-    "borrador": "Borrador", "pendiente": "Por aprobar", "aprobado": "Aprobado", "publicando": "Publicando",
-    "publicado": "Publicado", "fallido": "Falló", "desconocido": "En duda", "rechazado": "Rechazado",
+    "borrador": "Lo están haciendo", "pendiente": "Por aprobar", "aprobado": "Aprobada", "publicando": "Publicando",
+    "publicado": "Publicada", "fallido": "No salió", "desconocido": "Revisá si salió", "rechazado": "Rechazada",
 }
-NOMBRE_TAREA = {"lista": "Esperando", "reservada": "En curso", "hecha": "Hecha", "fallida": "Falló",
-                "cancelada": "Ya no hace falta"}
-CLASE_TAREA = {"reservada": "a-en_curso", "hecha": "e-publicado", "fallida": "a-fallida"}
-_TRAZOS = {
-    "hoy": '<path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1z"/>',
-    "borradores": '<path d="M5 20h14M6 16l1-4 8.5-8.5 3 3L10 15z"/>',
-    "calendario": '<rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3v4M15.5 3v4"/>',
-    "resultados": '<path d="M5 20V12M12 20V5M19 20v-5"/>',
-    "actividad": '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
-}
-SECCIONES = (("hoy", "Hoy", "/panel"), ("borradores", "Borradores", "/panel/borradores"),
-             ("calendario", "Calendario", "/panel/calendario"), ("resultados", "Resultados", "/panel/resultados"),
-             ("actividad", "Actividad", "/panel/actividad"))
-
-
-def documento(titulo: str, cuerpo, refrescar: bool = False) -> Html:
-    return Html("<!doctype html>" + h(
-        "html",
-        h("head", h("meta", charset="utf-8"),
-          h("meta", name="viewport", content="width=device-width,initial-scale=1"),
-          h("meta", name="robots", content="noindex"),
-          refrescar and h("meta", http_equiv="refresh", content="3"),
-          h("title", f"{titulo} · Panel Multiplanet"),
-          h("link", rel="icon", href="data:,"),
-          h("link", rel="stylesheet", href="/panel/estatico/panel.css"),
-          h("script", src="/panel/estatico/panel.js", defer=True)),
-        h("body", cuerpo), lang="es"))
+NOMBRE_TAREA = {"lista": "Esperando", "reservada": "En eso", "hecha": "Hecho", "fallida": "Falló",
+                "cancelada": "Ya no hacía falta"}
+RAZONES = ("Precio", "Foto", "Texto", "No es el momento")
 
 
 class Vistas:
-    def __init__(self, almacen: Almacen, cola: Cola):
-        self.a, self.cola = almacen, cola
+    def __init__(self, almacen: Almacen, cola: Cola, pedidos: Pedidos, marco: Marco):
+        self.a, self.cola, self.p, self.m = almacen, cola, pedidos, marco
+        self.fecha, self.pagina = marco.fecha, marco.pagina
 
     # -- piezas ----------------------------------------------------------------------------
-
-    def fecha(self, momento: str | None, vacio: str = "Al aprobar") -> str:
-        if not momento:
-            return vacio
-        d = desde_iso(momento).astimezone(self.a.tz)
-        hoy = self.a.reloj().astimezone(self.a.tz).date()
-        dia = {0: "hoy", 1: "mañana", -1: "ayer"}.get(
-            (d.date() - hoy).days, f"{DIAS[d.weekday()]} {d.day} {MESES[d.month - 1][:3]}"
-            + (f" {d.year}" if d.year != hoy.year else ""))
-        return f"{dia}, {d.hour % 12 or 12}:{d:%M} {'a. m.' if d.hour < 12 else 'p. m.'}"
-
-    def pagina(self, seccion: str, titulo: str, *cuerpo, sesion: dict, aviso: tuple[str, str] | None = None,
-               refrescar: bool = False, volver: str | None = None) -> Html:
-        pendientes = self.a.conteos().get("pendiente", 0)
-        nav = h("nav", *(h("a", Html(f'<svg viewBox="0 0 24 24" aria-hidden="true">{_TRAZOS[clave]}</svg>'),
-                           h("span", nombre),
-                           clave == "borradores" and pendientes and h("b", pendientes, class_="globo",
-                                                                      title="por aprobar"),
-                           href=ruta, aria_current="page" if clave == seccion else None)
-                         for clave, nombre, ruta in SECCIONES), class_="tabs", aria_label="Secciones")
-        arriba = h("header",
-                   h("a", "Multiplanet", href="/panel", class_="marca"),
-                   h("div", (h("a", n, href=f"/panel/{n.lower()}", aria_current="page" if seccion == n.lower() else None)
-                             for n in ("Productos", "Agentes")),
-                     h("form", self._csrf(sesion), h("button", "Salir"), method="post", action="/panel/salir"),
-                     class_="cuenta"), class_="arriba")
-        return documento(titulo, [
-            arriba,
-            self.a.simulado and h("p", h("b", "Modo simulado."), " Nada de lo que apruebes sale en Facebook.",
-                                  class_="simulado"),
-            nav,
-            h("main", volver and h("a", "‹ Volver", href=volver, class_="volver"), h("h1", titulo),
-              aviso and h("p", aviso[1], class_=f"nota {aviso[0]}", role="status"), *cuerpo)], refrescar)
-
-    @staticmethod
-    def _csrf(sesion: dict) -> Html:
-        return h("input", type="hidden", name="csrf", value=sesion["csrf"])
 
     @staticmethod
     def estado(e: str) -> Html:
@@ -104,10 +45,6 @@ class Vistas:
     def foto(sha: str, chica: bool = True, alt: str = "") -> Html:
         return h("img", src=f"/panel/foto/{sha}" + ("?m=1" if chica else ""), alt=alt, loading="lazy")
 
-    @staticmethod
-    def vacio(texto: str) -> Html:
-        return h("p", texto, class_="vacio")
-
     def cuando(self, b: dict) -> str:
         pub = b["publicacion"]
         if b["estado"] == "publicado":
@@ -120,203 +57,283 @@ class Vistas:
             return "No se publica"
         return f"Para {self.fecha(b['programado_para'])}" if b["programado_para"] else "Sale al aprobar"
 
-    def tarjeta(self, b: dict) -> Html:
+    @staticmethod
+    def titulo(b: dict) -> str:
+        """Las primeras palabras: «Borrador 11» no dice nada."""
+        plano = " ".join((b["texto"] or "Sin texto").removeprefix("[EJEMPLO] ").split())
+        return plano if len(plano) <= 48 else plano[:48].rsplit(" ", 1)[0] + "…"
+
+    def tarjeta(self, b: dict, con_estado: bool = True) -> Html:
         marcado = b["estado"] in ("pendiente", "borrador") and not b["revision"].ok
         error = b["estado"] in ("fallido", "desconocido") and b["publicacion"]["error"]
         return h("a",
-                 self.foto(b["fotos"][0]) if b["fotos"] else h("span", "Sin foto", class_="sinfoto"),
+                 h("div", self.foto(b["fotos"][0]) if b["fotos"] else h("span", "Sin foto", class_="sinfoto"),
+                   b["video"] and h("span", "Video", class_="es-video"), class_="marco"),
                  h("div",
-                   h("div", self.estado(b["estado"]), self.etiqueta_pagina(b["pagina"]), self.ejemplo(b),
-                     class_="chapas"),
-                   h("p", b["texto"] or "(sin texto)", class_="extracto"),
-                   marcado and h("p", b["revision"].problemas[0], class_="malo"),
-                   error and h("p", error, class_="malo"),
-                   h("p", f"{self.cuando(b)} · por {b['autor']}", class_="tenue")),
+                   h("div", con_estado and self.estado(b["estado"]), self.etiqueta_pagina(b["pagina"]), self.ejemplo(b),
+                     class_="marcas"),
+                   h("p", (b["texto"] or "(sin texto)").removeprefix("[EJEMPLO] "), class_="extracto"),
+                   (marcado or error) and h("p", b["revision"].problemas[0] if marcado else error, class_="malo"),
+                   h("p", self.cuando(b), class_="tenue")),
                  href=f"/panel/borradores/{b['id']}", class_="tarjeta")
+
+    def aviso_decidido(self, sesion, aviso: tuple, b: dict) -> tuple:
+        """Después de decidir ya se ve la siguiente: decir qué pasó con la anterior y dejar arrepentirse."""
+        if b["estado"] == "aprobado":
+            sale = b["publicacion"]["sale"]
+            pronto = desde_iso(sale) - self.a.reloj() < timedelta(minutes=2)
+            return aviso[0], f"{aviso[1]} Sale {'en un minuto.' if pronto else self.fecha(sale)} ", h(
+                "form", csrf(sesion), oculto(version=b["version"]), h("button", "Deshacer", class_="enlace"), method="post",
+                action=f"/panel/borradores/{b['id']}/deshacer")
+        return aviso[0], f"{aviso[1]} ", h("a", "Verla", href=f"/panel/borradores/{b['id']}")
 
     # -- Hoy -------------------------------------------------------------------------------
 
     def hoy(self, sesion, aviso=None) -> Html:
-        pendientes = self.a.listar(("pendiente",))
-        malos = self.a.listar(("fallido", "desconocido"))
-        agentes = self.a.ultima_por_agente()
+        """Contesta en orden: qué me espera, qué salió mal, qué sale hoy y si los agentes trabajaron."""
+        pendientes, malos = self.a.por_revisar(), self.a.listar(("fallido", "desconocido"))
+        pedidos = self.p.abiertos()
+        atrasados, de_hoy = (sum(p["cuando"] == c for p in pedidos) for c in ("atrasado", "hoy"))
+        ahora = self.a.reloj().astimezone(self.a.tz)
+        medianoche = ahora.replace(hour=0, minute=0, second=0, microsecond=0)
+        sale = [b for b in self.a.calendario(medianoche, medianoche + timedelta(days=1)) if b["estado"] in
+                ("aprobado", "publicando", "publicado")]
+        n = len(pendientes)
+        espera = h("section",
+                   h("a", h("b", n, class_="cifra"), h("span", "publicación espera" if n == 1 else "publicaciones esperan",
+                                                       " tu decisión"), h("span", "Revisar", class_="boton principal"),
+                     href="/panel/revisar", class_="grande") if n else
+                   h("div", icono("bien"), h("p", "No hay publicaciones esperándote."), class_="grande calma"),
+                   h("a", h("b", len(pedidos), class_="cifra"),
+                     h("span", "pedido pendiente" if len(pedidos) == 1 else "pedidos pendientes",
+                       atrasados + de_hoy > 0 and h("small", ", ".join(filter(None, (
+                           atrasados and f"{atrasados} {'atrasado' if atrasados == 1 else 'atrasados'}",
+                           de_hoy and f"{de_hoy} para hoy"))), class_="tarde" if atrasados else None)),
+                     icono("sigue"), href="/panel/pedidos", class_="grande"), class_="espera")
         tareas = self.cola.tareas()
         return self.pagina(
-            "hoy", "Hoy",
-            h("section", h("h2", "Por aprobar", h("small", len(pendientes))),
-              h("div", map(self.tarjeta, pendientes), class_="lista") if pendientes
-              else self.vacio("No hay nada esperando tu aprobación.")),
-            h("section", h("h2", "Falló o quedó en duda", h("small", len(malos))),
-              h("div", map(self.tarjeta, malos), class_="lista") if malos else self.vacio("Todo bien por aquí.")),
-            tareas and h("section", h("h2", "El trabajo de hoy"), self._tareas(sesion, tareas)),
-            h("section", h("h2", "Lo último que terminó cada agente"),
-              h("ul", (h("li", h("b", x["actor"]), " ", self.ejemplo(x), h("p", x["tarea"], self._ref(x)),
-                         h("p", self.fecha(x["creado"]), class_="tenue")) for x in agentes), class_="agentes")
-              if agentes else self.vacio("Ningún agente ha registrado tareas todavía.")),
+            "hoy", f"{DIAS_LARGOS[ahora.weekday()].capitalize()} {ahora.day} de {MESES[ahora.month - 1]}", espera,
+            malos and h("section", h("h2", "Esto no salió bien", h("small", len(malos))),
+                        h("div", map(self.tarjeta, malos), class_="lista")),
+            h("section", h("h2", "Hoy en Facebook"),
+              h("div", map(self.tarjeta, sale), class_="lista") if sale else
+              h("p", "Nada programado para hoy. ", self._proxima(), class_="tenue")),
+            h("section", h("h2", "Los agentes"), self._resumen_agentes(tareas),
+              tareas and h("details", h("summary", "Ver paso por paso"), self._tareas(sesion, tareas), class_="mas")),
             sesion=sesion, aviso=aviso)
 
-    @staticmethod
-    def _ref(x: dict) -> Html:
-        if x["ref_tipo"] != "borrador":
-            return Html("")
-        return nodo([" · ", h("a", f"borrador {x['ref_id']}", href=f"/panel/borradores/{x['ref_id']}")])
+    def _proxima(self) -> str:
+        ahora = self.a.reloj()
+        sigue = [b for b in self.a.calendario(ahora, ahora + timedelta(days=30)) if b["estado"] == "aprobado"]
+        return f"Lo próximo sale {self.fecha(sigue[0]['cuando'])}" if sigue else "Tampoco hay nada aprobado para después."
+
+    def _resumen_agentes(self, tareas: list[dict]) -> Html:
+        if not tareas:
+            return h("p", "Hoy no han trabajado. " if self.cola.encendida() else "El trabajo diario está apagado. ",
+                     h("a", "Ver agentes", href="/panel/agentes"), class_="tenue")
+        hechas, malas = (sum(t["estado"] == e for t in tareas) for e in ("hecha", "fallida"))
+        faltan = sum(t["estado"] in ("lista", "reservada") for t in tareas)
+        partes = [f"{hechas} {'paso hecho' if hechas == 1 else 'pasos hechos'}", faltan and f"{faltan} en marcha",
+                  malas and f"{malas} {'falló' if malas == 1 else 'fallaron'}"]
+        return h("p", ", ".join(p for p in partes if p) + ".", class_="malo" if malas else "tenue")
 
     # -- Agentes ---------------------------------------------------------------------------
 
     def _tareas(self, sesion, tareas: list[dict]) -> Html:
+        """Agrupadas por publicación, no por agente: así se ve qué pasó con cada una."""
         def fila(t: dict) -> Html:
-            return h("li",
-                     h("div", h("b", NOMBRE_TIPO[t["tipo"]]), t["pagina"] and self.etiqueta_pagina(t["pagina"]),
-                       h("span", NOMBRE_TAREA[t["estado"]], class_=f"estado {CLASE_TAREA.get(t['estado'], '')}"),
-                       t["vuelta"] > 0 and h("span", f"corrección {t['vuelta']}", class_="tenue"),
-                       t["borrador_id"] and h("a", f"borrador {t['borrador_id']}",
-                                              href=f"/panel/borradores/{t['borrador_id']}", class_="tenue"),
-                       class_="chapas"),
+            clase = {"hecha": "bien", "fallida": "mal"}.get(t["estado"], "")
+            return h("li", h("div", h("b", NOMBRE_TIPO[t["tipo"]] + (f" (corrección {t['vuelta']})" if t["vuelta"] else "")),
+                             h("span", NOMBRE_TAREA[t["estado"]], class_=f"paso {clase}"), class_="marcas"),
                      t["error"] and h("p", t["error"], class_="malo" if t["estado"] == "fallida" else "tenue"),
-                     t["estado"] in ("lista", "reservada") and h("p", "Se espera hasta ", self.fecha(t["limite"]),
-                                                                 class_="tenue"),
+                     t["estado"] in ("lista", "reservada") and h("p", "Se espera hasta ", self.fecha(t["limite"]), class_="tenue"),
                      se_puede_reintentar(t, self.cola.hoy()) and
                      self._boton_agentes(sesion, "Volver a intentar", "reintentar", tarea=t["id"]))
-        return h("ol", map(fila, tareas), class_="linea")
+
+        grupos: dict[str, list] = {}
+        for t in tareas:
+            clave = "Video del día" if t["tipo"] == "video" else PAGINAS[t["pagina"]] if t["pagina"] else "Para las dos páginas"
+            grupos.setdefault(clave, []).append(t)
+        return h("div", (h("div", h("h3", n, (b := next((t["borrador_id"] for t in g if t["borrador_id"]), None)) and
+                                    h("a", "ver", href=f"/panel/borradores/{b}")), h("ol", map(fila, g), class_="pasos"))
+                         for n, g in grupos.items()), class_="cadenas")
 
     def _boton_agentes(self, sesion, texto: str, que: str, clase: str = "", **campos) -> Html:
-        return h("form", self._csrf(sesion), h("input", type="hidden", name="que", value=que),
-                 (h("input", type="hidden", name=k, value=v) for k, v in campos.items()),
-                 h("button", texto, class_=f"boton {clase}".strip()), method="post", action="/panel/agentes",
-                 data_una_vez=True)
+        return h("form", csrf(sesion), oculto(que=que, **campos), h("button", texto, class_=clase or None), method="post",
+                 action="/panel/agentes", data_una_vez=True)
 
     def agentes(self, sesion, aviso=None, nueva: tuple[str, str] | None = None) -> Html:
         encendida, direcciones, tareas = self.cola.encendida(), self.cola.direcciones(), self.cola.tareas()
+        reglas = self.a.aprendizajes()
 
         def ficha(rol: str) -> Html:
             titulo, _, hace = ROLES[rol]
-            d = direcciones.get(rol)
-            return h("li", h("b", titulo), h("p", hace),
-                     h("p", "Sin dirección: no puede entrar." if not d else
-                       f"Entró por última vez {self.fecha(d['visto'])}" if d["visto"] else
-                       "Tiene dirección, pero todavía no ha entrado.", class_="tenue"),
-                     nueva and nueva[0] == rol and h(
-                         "label", "Su dirección", h("small", "Copiala ahora: no se vuelve a mostrar. Quien la tenga "
-                                                             "puede entrar como este agente."),
-                         h("input", value=nueva[1], readonly=True, autofocus=True)),
-                     h("div", self._boton_agentes(sesion, "Cambiar dirección" if d else "Crear dirección", "direccion",
-                                                  "" if d else "principal", rol=rol),
-                       d and self._boton_agentes(sesion, "Quitar", "quitar", rol=rol), class_="acciones"))
+            d, es_nueva = direcciones.get(rol), nueva and nueva[0] == rol
+            estado = ("Todavía no puede entrar" + (" (es opcional)" if rol in OPCIONALES else "") if not d else
+                      f"Entró por última vez {self.fecha(d['visto'])}" if d["visto"] else "Listo, pero todavía no ha entrado")
+            return h("li", h("div", h("b", titulo), h("span", estado, class_="tenue"), class_="marcas"), h("p", hace),
+                     h("details", h("summary", "Acceso"),
+                       es_nueva and h("div", h("label", "Su dirección", h("small", "Copiala ahora: no se vuelve a mostrar. "
+                                                                            "Quien la tenga puede entrar como este agente."),
+                                               h("input", value=nueva[1], readonly=True)),
+                                      h("button", "Copiar dirección", type="button", data_copiar=nueva[1], class_="solo-js"),
+                                      class_="nota ojo"),
+                       h("p", como_conectar(rol), class_="tenue"),
+                       rol != "video" and h("div", h("p", encargo(rol), class_="globo-wa"),
+                                            h("button", "Copiar encargo", type="button", data_copiar=encargo(rol),
+                                              class_="solo-js")),
+                       h("div", self._boton_agentes(sesion, "Cambiar dirección" if d else "Crear dirección", "direccion", rol=rol),
+                         d and self._boton_agentes(sesion, "Quitar", "quitar", rol=rol), class_="botones"),
+                       open=bool(es_nueva)))
 
         return self.pagina(
-            "agentes", "Agentes",
-            h("section", h("h2", "Trabajo diario", h("small", "encendido" if encendida else "apagado")),
-              h("p", "Cada día a las 4:50 a. m. el servidor crea las tareas. Los agentes las toman por turno y el resultado "
-                     "llega a Por aprobar.", class_="tenue"),
+            "ajustes", "Agentes",
+            h("section", h("p", h("b", "Trabajo diario: ", "encendido" if encendida else "apagado"), ". A las 4:50 a. m. el "
+                           "servidor reparte las tareas y el resultado te llega por aprobar."),
               h("div", self._boton_agentes(sesion, "Apagar", "apagar") if encendida else
                 self._boton_agentes(sesion, "Encender", "encender", "principal"),
-                not tareas and self._boton_agentes(sesion, "Crear las de hoy ahora", "crear"), class_="acciones pares")),
+                not tareas and self._boton_agentes(sesion, "Crear las de hoy ahora", "crear"), class_="botones")),
             tareas and h("section", h("h2", "Hoy"), self._tareas(sesion, tareas)),
-            h("section", h("h2", "Quién puede entrar"),
-              h("p", "Cada agente tiene su propia dirección y solo ve sus herramientas. Ninguno puede publicar, aprobar ni "
-                     "cambiar precios.", class_="tenue"),
-              h("ul", map(ficha, ROLES), class_="agentes")),
-            sesion=sesion, aviso=aviso)
+            h("section", h("h2", "Lo que ya saben"),
+              h("p", "El redactor lee estas reglas antes de escribir. Vos podés agregar o quitar; el analista propone las suyas "
+                     "según lo que aprobás y rechazás.", class_="tenue"),
+              reglas and h("ul", (h("li", h("span", x["texto"], h("small", " ", " · ".join(filter(None, (
+                  x["pagina"] and PAGINAS[x["pagina"]], x["autor"], x["evidencia"] and "se basa en " + ", ".join(
+                      str(i) for i in x["evidencia"])))))), self._boton_agentes(sesion, "Quitar", "olvidar", "enlace",
+                                                                                regla=x["id"])) for x in reglas), class_="tarifas"),
+              h("form", csrf(sesion), oculto(que="regla"),
+                h("label", "Nueva regla", h("input", name="texto", required=True, minlength=5, maxlength=300,
+                                            placeholder="Ej.: no usar la palabra «increíble»")),
+                h("label", "Vale para", h("select", h("option", "Las dos páginas", value=""),
+                                          (h("option", n, value=k) for k, n in PAGINAS.items()), name="pagina")),
+                h("button", "Agregar regla"), method="post", action="/panel/agentes", class_="ficha", data_una_vez=True)),
+            h("section", h("h2", "Quién trabaja"),
+              h("p", "Cada uno entra por su propia dirección y solo ve lo suyo. Ninguno puede publicar, aprobar ni cambiar "
+                     "precios.", class_="tenue"), h("ul", map(ficha, ROLES), class_="agentes")),
+            sesion=sesion, aviso=aviso, volver="/panel/ajustes", clase="angosta")
 
     # -- Borradores ------------------------------------------------------------------------
 
     def borradores(self, sesion, estado: str | None, aviso=None) -> Html:
         conteos = self.a.conteos()
-        filtros = h("div", h("a", "Todos", href="/panel/borradores", aria_current=None if estado else "true"),
+        filtros = h("div", h("a", "Todas", href="/panel/borradores", aria_current=None if estado else "true"),
                     (h("a", f"{NOMBRE_ESTADO[e]} {conteos[e]}", href=f"/panel/borradores?estado={e}",
                        aria_current="true" if e == estado else None)
-                     for e in ESTADOS if conteos.get(e)), class_="filtros")
+                     for e in ESTADOS if conteos.get(e)), class_="filtros", aria_label="Estado")
         filas = self.a.listar((estado,) if estado else ())
-        return self.pagina("borradores", "Borradores", filtros,
-                           h("div", map(self.tarjeta, filas), class_="lista") if filas
-                           else self.vacio("No hay borradores aquí. Pedile a Claude o ChatGPT que proponga uno."),
-                           sesion=sesion, aviso=aviso)
+        return self.pagina("publicaciones", "Publicaciones", filtros,
+                           h("div", (self.tarjeta(b, not estado) for b in filas), class_="lista") if filas
+                           else vacio("No hay publicaciones aquí.", h("p", "Los agentes las dejan cada mañana. También podés "
+                                                                      "pedirle una a Claude o ChatGPT."), dibujo="publicaciones"),
+                           sesion=sesion, aviso=aviso,
+                           junto=conteos.get("pendiente", 0) > 0 and h("a", f"Revisar {conteos['pendiente']}", href="/panel/revisar",
+                                                               class_="boton principal"))
 
-    def _revision(self, b: dict) -> Html:
-        r = b["revision"]
-        return h("section",
-                 [h("p", x, class_="nota error") for x in r.problemas],
-                 [h("p", f"{mostrar(x)} coincide con la tabla de productos.", class_="nota bien") for x in r.precios_ok],
-                 [h("p", x, class_="nota ojo") for x in r.avisos], class_="revision", aria_label="Revisión")
+    def hay_que_mirar(self, id: int, version: int) -> bool:
+        """El crítico encontró algo o no la vio: antes de aprobar, la persona marca que lo revisó."""
+        c = self.cola.critica(id)
+        return bool(c and c["version"] == version and (c["estado"] == "fallida" or c["fallas"]))
 
     def _critica(self, b: dict) -> Html:
         c = self.cola.critica(b["id"])
         if not c or c["version"] != b["version"]:
             return Html("")
         if c["estado"] == "fallida":
-            return h("p", "El crítico no la revisó: miralo con más cuidado.", class_="nota ojo")
-        if not c["fallas"]:
-            return h("p", "El crítico no encontró errores.", class_="nota bien")
-        return h("div", h("b", "El crítico encontró:"), h("ul", (h("li", f) for f in c["fallas"])), class_="nota ojo")
+            return nota("ojo", "El crítico no la revisó: mirala con más cuidado.")
+        if c["fallas"]:
+            return nota("ojo", h("b", "El crítico encontró:"), h("ul", (h("li", f) for f in c["fallas"])))
+        return Html("")
 
-    def detalle(self, sesion, b: dict, aviso=None) -> Html:
+    def _comprobado(self, b: dict) -> Html:
+        """Lo que está bien va debajo y en chico: un aviso que siempre sale deja de verse."""
+        c, r = self.cola.critica(b["id"]), b["revision"]
+        bien = [f"{mostrar(x)} es el precio de la tabla." for x in r.precios_ok]
+        if c and c["version"] == b["version"] and c["estado"] == "hecha" and not c["fallas"]:
+            bien.append("El crítico no encontró errores.")
+        return h("ul", (h("li", icono("bien"), x) for x in bien), (h("li", icono("ojo"), x) for x in r.avisos),
+                 class_="comprobado") if bien or r.avisos else Html("")
+
+    def detalle(self, sesion, b: dict, aviso=None, revisando: bool = False) -> Html:
         id, v, estado, pub = b["id"], b["version"], b["estado"], b["publicacion"]
+        cola_ = self.a.por_revisar() if estado == "pendiente" else []
+        medios = h("video", src=f"/panel/video/{b['video']['sha']}", controls=True, playsinline=True, preload="metadata",
+                   poster=f"/panel/foto/{b['fotos'][0]}" if b["fotos"] else None) if b["video"] else b["fotos"] and h(
+            "div", (self.foto(s, chica=False, alt=f"Foto {i} de {len(b['fotos'])}") for i, s in enumerate(b["fotos"], 1)),
+            class_="fotos" + (" varias" if len(b["fotos"]) > 1 else ""))
         previa = h("article",
-                   h("div", h("span", "M", class_=f"avatar p-{b['pagina']}"),
+                   h("div", h("span", PAGINAS[b["pagina"]].split()[-1][0], class_=f"avatar p-{b['pagina']}"),
                      h("div", h("b", PAGINAS[b["pagina"]]), h("p", self.cuando(b), class_="tenue")), class_="quien"),
-                   h("p", b["texto"], class_="texto"),
-                   b["fotos"] and h("div", (self.foto(s, chica=False, alt=f"Foto {i} de {len(b['fotos'])}")
-                                            for i, s in enumerate(b["fotos"], 1)),
-                                    class_="fotos" + (" varias" if len(b["fotos"]) > 1 else "")),
-                   class_="previa")
+                   h("p", b["texto"], class_="texto"), medios, class_="previa" + (" con-video" if b["video"] else ""))
         datos = h("dl",
-                  h("dt", "Versión"), h("dd", v), h("dt", "Escrita por"), h("dd", b["autor"]),
-                  h("dt", "Productos"),
-                  h("dd", [h("div", f"{p['nombre']}: {mostrar(p['precio_centavos'])}",
-                             p["vigente_hasta"] and h("span", f" hasta {_dmy(p['vigente_hasta'])}", class_="tenue"))
-                           for p in b["productos"]] or "Ninguno ligado"),
-                  pub and pub["post_id"] and [h("dt", "ID del post" + (" (simulado)" if pub["simulado"] else "")),
-                                              h("dd", pub["post_id"])], class_="datos")
+                  b["productos"] and h("div", h("dt", "Productos"), h("dd", [
+                      h("div", f"{p['nombre']}: {mostrar(p['precio_centavos'])}",
+                        p["vigente_hasta"] and h("span", f" hasta {_dmy(p['vigente_hasta'])}", class_="tenue"))
+                      for p in b["productos"]])),
+                  h("div", h("dt", "La hizo"), h("dd", b["autor"])),
+                  pub and pub["post_id"] and h("div", h("dt", "ID en Facebook" + (" (de prueba)" if pub["simulado"] else "")),
+                                               h("dd", pub["post_id"])), class_="datos")
         versiones, decisiones = self.a.historial(id)
-        historia = h("details", h("summary", "Historial"), h("ul",
+        historia = h("details", h("summary", f"Historial (borrador {id}, versión {v})"), h("ul",
                      (h("li", h("b", d["decision"].capitalize()), f" la versión {d['version']} · {d['usuario']} · "
                         f"{self.fecha(d['creado'])}", d["motivo"] and h("p", f"Motivo: {d['motivo']}"))
                       for d in decisiones),
                      (h("li", h("b", f"Versión {x['version']}"), f" · {x['autor']} · {self.fecha(x['creado'])}",
                         x["nota"] and h("p", x["nota"]), x["version"] != v and h("p", x["texto"], class_="texto tenue"))
                       for x in versiones)), class_="historia")
+        puesto = id in cola_ and len(cola_) > 1 and h(
+            "p", f"{cola_.index(id) + 1} de {len(cola_)} por revisar",
+            cola_.index(id) + 1 < len(cola_) and h("a", "Saltar", href=f"/panel/revisar?despues={id}"), class_="puesto")
         return self.pagina(
-            "borradores", f"Borrador {id}",
-            h("div", self.estado(estado), self.etiqueta_pagina(b["pagina"]), self.ejemplo(b), class_="chapas"),
-            versiones[0]["nota"] and h("p", versiones[0]["nota"], class_="nota ojo"),
-            pub and pub["error"] and h("p", pub["error"], class_="nota error"),
-            estado in ("borrador", "pendiente", "aprobado") and self._revision(b), self._critica(b),
-            previa, self._acciones(sesion, b), datos, historia,
-            sesion=sesion, aviso=aviso, volver="/panel/borradores",
-            refrescar=estado == "publicando" or (estado == "aprobado" and pub["sale"] <= self.a.ahora()))
+            "publicaciones", self.titulo(b),
+            versiones[0]["nota"] and estado != "rechazado" and versiones[0]["nota"] != DESHECHA and
+            nota("ojo", versiones[0]["nota"]),
+            pub and pub["error"] and nota("error", pub["error"]),
+            estado in ("borrador", "pendiente", "aprobado") and [nota("error", x) for x in b["revision"].problemas],
+            self._critica(b),
+            h("div", previa, h("div", self._comprobado(b), datos, historia, class_="col"), class_="columnas"),
+            sesion=sesion, aviso=aviso, volver=None if revisando else "/panel/borradores", clase="publicacion",
+            sobre=h("div", puesto, h("div", self.estado(estado), self.etiqueta_pagina(b["pagina"]), b["video"] and
+                                     h("span", "Video", class_="et"), self.ejemplo(b), class_="marcas"), class_="sobre"),
+            barra=self._acciones(sesion, b, revisando),
+            refrescar=estado == "publicando")
 
-    def _acciones(self, sesion, b: dict) -> Html:
+    def _acciones(self, sesion, b: dict, revisando: bool = False) -> list | None:
         id, estado = b["id"], b["estado"]
 
-        def boton(accion: str, texto: str, clase: str = "", apagado: bool = False, **campos) -> Html:
-            return h("form", self._csrf(sesion), h("input", type="hidden", name="version", value=b["version"]),
-                     (h("input", type="hidden", name=k, value=v) for k, v in campos.items()),
-                     h("button", texto, class_=clase, disabled=apagado), method="post",
-                     action=f"/panel/borradores/{id}/{accion}", data_una_vez=True)
+        def form(accion: str, *cuerpo, clase=None, **campos) -> Html:
+            return h("form", csrf(sesion), oculto(version=b["version"], **({"revisar": 1} if revisando else {}), **campos), *cuerpo,
+                     method="post", action=f"/panel/borradores/{id}/{accion}", data_una_vez=True, class_=clase)
 
         corregir = estado in CORREGIBLES and h("a", "Corregir", href=f"/panel/borradores/{id}/corregir", class_="boton")
         rechazar = estado in ("borrador", "pendiente", "aprobado", "fallido") and h(
             "details", h("summary", "No publicar" if estado == "aprobado" else "Rechazar", class_="boton"),
-            h("form", self._csrf(sesion), h("input", type="hidden", name="version", value=b["version"]),
-              h("label", "¿Por qué? (opcional)",
-                h("input", name="motivo", maxlength=500)),
-              h("button", "Confirmar rechazo", class_="peligro"), method="post",
-              action=f"/panel/borradores/{id}/rechazar", data_una_vez=True), class_="rechazar")
-        principal = Html("")
+            form("rechazar", h("fieldset", h("legend", "¿Qué le falla? Así aprende el redactor."), h("div", (
+                h("label", h("input", type="radio", name="razon", value=x), h("span", x)) for x in RAZONES), class_="elegibles")),
+                h("label", "Contale más (opcional)", h("input", name="motivo", maxlength=400)),
+                h("button", "Rechazar", class_="peligro"), clase="arriba-de-barra ficha"), class_="rechazar")
         if estado == "pendiente":
+            if not b["revision"].ok:
+                return [h("a", "Corregir para poder aprobar", href=f"/panel/borradores/{id}/corregir", class_="boton principal"),
+                        rechazar]
             futuro = b["programado_para"] and b["programado_para"] > self.a.ahora()
-            texto = f"Aprobar para {self.fecha(b['programado_para'])}" if futuro else "Aprobar y publicar ahora"
-            principal = boton("aprobar", texto if b["revision"].ok else "Corregí antes de aprobar", "principal",
-                              apagado=not b["revision"].ok)
-        elif estado == "borrador":
-            principal = h("p", "Todavía no está listo. Si no querés esperar, guardalo desde Corregir y pasa a Por aprobar.", class_="tenue")
-        elif estado == "fallido":
-            principal = boton("reintentar", "Volver a intentar", "principal")
-        elif estado == "desconocido":
-            principal = nodo([h("p", "Abrí la página en Facebook y fijate si salió:"),
-                              boton("aclarar", "Sí salió", "principal", salio="si"),
-                              boton("aclarar", "No salió", salio="no")])
-        return h("div", principal, corregir, rechazar, class_="acciones")
+            texto = f"Aprobar para {self.fecha(b['programado_para'])}" if futuro else "Aprobar y publicar"
+            mirar = self.hay_que_mirar(id, b["version"]) and h(
+                "label", h("input", type="checkbox", name="visto", value="1", required=True), "Ya revisé lo del crítico",
+                class_="opcion")
+            return [form("aprobar", mirar, h("button", texto, class_="principal"), clase="ancho"), corregir, rechazar]
+        if estado == "aprobado":
+            return [form("deshacer", h("button", "Deshacer la aprobación"), clase="ancho"), corregir, rechazar]
+        if estado == "borrador":
+            return [h("p", "Los agentes todavía la están haciendo. Si no querés esperar, guardala desde Corregir.",
+                      class_="tenue ancho"), corregir, rechazar]
+        if estado == "fallido":
+            return [form("reintentar", h("button", "Volver a intentar", class_="principal"), clase="ancho"), corregir, rechazar]
+        if estado == "desconocido":
+            return [h("p", "Abrí la página en Facebook y fijate si salió.", class_="ancho"),
+                    form("aclarar", h("button", "Sí salió", class_="principal"), salio="si"),
+                    form("aclarar", h("button", "No salió"), salio="no")]
+        return [h("a", "Corregir y volver a proponer", href=f"/panel/borradores/{id}/corregir", class_="boton")] \
+            if estado == "rechazado" else None
 
     def corregir(self, sesion, b: dict, aviso=None) -> Html:
         productos = [p for p in self.a.productos() if p["activo"] or p["id"] in {x["id"] for x in b["productos"]}]
@@ -324,17 +341,20 @@ class Vistas:
         local = (desde_iso(b["programado_para"]).astimezone(self.a.tz).strftime("%Y-%m-%dT%H:%M")
                  if b["programado_para"] else "")
         return self.pagina(
-            "borradores", f"Corregir borrador {b['id']}",
-            b["revision"].problemas and h("div", (h("p", x, class_="nota error") for x in b["revision"].problemas)),
-            h("form", self._csrf(sesion), h("input", type="hidden", name="version", value=b["version"]),
+            "publicaciones", "¿Qué le cambiarías?", [nota("error", x) for x in b["revision"].problemas],
+            h("form", csrf(sesion), h("input", type="hidden", name="version", value=b["version"]),
               h("label", "Texto", h("textarea", b["texto"], name="texto", rows=9, maxlength=MAX_TEXTO)),
               h("fieldset", h("legend", "Página"),
-                (h("label", h("input", type="radio", name="pagina", value=k, checked=k == b["pagina"]), n,
-                   class_="opcion") for k, n in PAGINAS.items())),
+                h("div", (h("label", h("input", type="radio", name="pagina", value=k, checked=k == b["pagina"]), h("span", n))
+                          for k, n in PAGINAS.items()), class_="elegibles")),
               h("fieldset", h("legend", "Productos que menciona"),
                 [h("label", h("input", type="checkbox", name="productos", value=p["id"], checked=p["id"] in ligados),
                    f"{p['nombre']} · {mostrar(p['precio_centavos'])}", class_="opcion") for p in productos]
                 or h("p", "No hay productos todavía.", class_="tenue")),
+              b["video"] and h("fieldset", h("legend", "Video"),
+                               h("p", "En el video se lee: ", " / ".join(b["video"]["frases"]), class_="tenue"),
+                               h("label", h("input", type="checkbox", name="video", value="1", checked=True),
+                                 "Usar el video (si lo quitás, sale con la foto)", class_="opcion")),
               h("fieldset", h("legend", "Fotos"),
                 h("div", (h("label", self.foto(s, alt=f"Foto {i}"),
                             h("span", h("input", type="checkbox", name="fotos", value=s, checked=True), "Usar"))
@@ -343,9 +363,9 @@ class Vistas:
               h("label", "Fecha y hora (Honduras)", h("input", type="datetime-local", name="fecha", value=local),
                 h("small", "Vacía: sale apenas la aprobés.")),
               h("div", h("button", "Guardar y dejar por aprobar", class_="principal"),
-                h("a", "Cancelar", href=f"/panel/borradores/{b['id']}", class_="boton"), class_="acciones"),
+                h("a", "Cancelar", href=f"/panel/borradores/{b['id']}", class_="boton"), class_="pie-form botones"),
               method="post", enctype="multipart/form-data", class_="ficha", data_una_vez=True),
-            sesion=sesion, aviso=aviso, volver=f"/panel/borradores/{b['id']}")
+            sesion=sesion, aviso=aviso, volver=f"/panel/borradores/{b['id']}", clase="angosta")
 
     # -- Calendario ------------------------------------------------------------------------
 
@@ -366,23 +386,31 @@ class Vistas:
         dia = primero
         while dia < siguiente:
             eventos = por_dia.get(dia, [])
+            # En el celular es una agenda: de hoy en adelante, y avisa los huecos de los próximos días.
+            cerca = hoy <= dia < hoy + timedelta(days=7)
             celdas.append(h(
-                "div", h("time", h("span", DIAS[dia.weekday()], class_="solo-cel"), f" {dia.day}", datetime=dia),
-                (h("a", h("b", f"{t.hour % 12 or 12}:{t:%M} {'a' if t.hour < 12 else 'p'}m"),
-                   h("span", b["texto"] or "(sin texto)"), self.estado(b["estado"]), href=f"/panel/borradores/{b['id']}",
-                   class_=f"evento p-{b['pagina']}") for t, b in eventos),
-                class_="dia" + (" hoy" if dia == hoy else "") + ("" if eventos else " libre")))
+                "div", h("time", h("b", dia.day), h("span", "hoy" if dia == hoy else DIAS[dia.weekday()], class_="solo-cel"),
+                         datetime=dia),
+                h("div", (h("a", b["fotos"] and self.foto(b["fotos"][0]),
+                            h("span", h("b", hora_12(f"{t:%H:%M}")), h("span", self.titulo(b), class_="extracto"),
+                              b["estado"] not in ("aprobado", "publicado") and self.estado(b["estado"])),
+                            href=f"/panel/borradores/{b['id']}", class_=f"evento p-{b['pagina']} ev-{b['estado']}")
+                          for t, b in eventos) if eventos else cerca and h("p", "Nada programado", class_="tenue solo-cel")),
+                class_=" ".join(filter(None, ("dia", dia == hoy and "hoy", dia < hoy and "pasado",
+                                              not eventos and not cerca and "libre")))))
             dia += timedelta(days=1)
+        celdas += [h("div", class_="relleno") for _ in range(-len(celdas) % 7)]
         sin_fecha = [b for b in self.a.listar(("borrador", "pendiente")) if not b["programado_para"]]
         return self.pagina(
             "calendario", f"{MESES[mes - 1].capitalize()} {anio}",
-            h("div", h("a", f"‹ {MESES[anterior.month - 1]}", href=f"/panel/calendario?mes={anterior:%Y-%m}",
+            h("nav", h("a", icono("atras"), MESES[anterior.month - 1], href=f"/panel/calendario?mes={anterior:%Y-%m}",
                        class_="boton"),
               h("a", "Hoy", href="/panel/calendario", class_="boton"),
-              h("a", f"{MESES[siguiente.month - 1]} ›", href=f"/panel/calendario?mes={siguiente:%Y-%m}",
-                class_="boton"), class_="meses"),
-            h("div", (h("div", d, class_="cab") for d in DIAS), celdas, class_="mes"),
-            not por_dia and h("div", self.vacio("No hay publicaciones con fecha en este mes."), class_="solo-cel"),
+              h("a", MESES[siguiente.month - 1], icono("sigue"), href=f"/panel/calendario?mes={siguiente:%Y-%m}",
+                class_="boton"), class_="meses", aria_label="Mes"),
+            h("p", (h("span", n.removeprefix("Multiplanet "), class_=f"pag p-{k}") for k, n in PAGINAS.items()), class_="marcas"),
+            h("div", (h("div", d, class_="cab") for d in DIAS), celdas,
+              class_="mes" + (" actual" if (anio, mes) == (hoy.year, hoy.month) else "")),
             sin_fecha and h("section", h("h2", "Sin fecha", h("small", len(sin_fecha))),
                             h("div", map(self.tarjeta, sin_fecha), class_="lista")),
             sesion=sesion)
@@ -397,28 +425,35 @@ class Vistas:
         ejemplo = any(f["es_ejemplo"] for f in medidas)
         return self.pagina(
             "resultados", "Resultados",
-            ejemplo and h("p", "Los números de abajo son inventados, solo para mostrar cómo se verá.", class_="nota ojo"),
-            medidas and h("dl", (h("div", h("dt", n), h("dd", f"{sum(f[c] or 0 for f in medidas):,}"))
-                                 for c, n in campos), class_="totales"),
+            ejemplo and nota("ojo", "Los números de abajo son inventados, solo para mostrar cómo se verá."),
+            medidas and h("dl", h("div", h("dd", len(medidas)), h("dt", "publicaciones medidas")),
+                          h("div", h("dd", f"{int(median(f['alcance'] or 0 for f in medidas)):,}"), h("dt", "personas ve una típica")),
+                          h("div", h("dd", sum((f["comentarios"] or 0) + (f["compartidos"] or 0) for f in medidas)),
+                            h("dt", "comentarios y compartidos")), class_="cifras"),
             h("div", (h("article",
                         self.foto(f["foto"]) if f["foto"] else h("span", "Sin foto", class_="sinfoto"),
-                        h("div", h("div", self.etiqueta_pagina(f["pagina"]), self.ejemplo(f), class_="chapas"),
-                          h("a", f["texto"] or "(sin texto)", href=f"/panel/borradores/{f['borrador_id']}",
+                        h("div", h("div", self.etiqueta_pagina(f["pagina"]), self.ejemplo(f), class_="marcas"),
+                          h("a", (f["texto"] or "(sin texto)").removeprefix("[EJEMPLO] "), href=f"/panel/borradores/{f['borrador_id']}",
                             class_="extracto"),
                           h("dl", (h("div", h("dd", f"{f[c]:,}" if f[c] is not None else "—"), h("dt", n))
                                    for c, n in campos), class_="metricas") if f["medido"] else
                           h("p", "Fue una publicación simulada: no tiene resultados." if f["simulado"]
                             else "Todavía sin medir.", class_="tenue"),
                           h("p", f"Salió {self.fecha(f['terminado'])}", class_="tenue")), class_="tarjeta")
-                      for f in filas), class_="lista") if filas else self.vacio("Todavía no se ha publicado nada."),
+                      for f in filas), class_="lista") if filas else vacio("Todavía no se ha publicado nada.",
+                                                                                      dibujo="resultados"),
             sesion=sesion)
 
     # -- Actividad -------------------------------------------------------------------------
 
+    @staticmethod
+    def _ref(x: dict):
+        return x["ref_tipo"] == "borrador" and [" · ", h("a", f"borrador {x['ref_id']}", href=f"/panel/borradores/{x['ref_id']}")]
+
     def actividad(self, sesion, actor: str | None) -> Html:
         filas = self.a.actividad(actor=actor)
         return self.pagina(
-            "actividad", "Actividad",
+            "ajustes", "Actividad",
             h("div", h("a", "Todos", href="/panel/actividad", aria_current=None if actor else "true"),
               (h("a", n, href="/panel/actividad?quien=" + _url(n), aria_current="true" if n == actor else None)
                for n in self.a.actores()), class_="filtros"),
@@ -427,31 +462,31 @@ class Vistas:
                                  class_="tenue"),
                                x["estado"] != "terminada" and h("span", x["estado"].replace("_", " "),
                                                                 class_=f"estado a-{x['estado']}"),
-                               self.ejemplo(x), class_="chapas"),
+                               self.ejemplo(x), class_="marcas"),
                        h("p", x["tarea"], self._ref(x)), x["detalle"] and h("p", x["detalle"], class_="tenue"),
                        h("p", self.fecha(x["creado"]), class_="tenue hora"), class_=f"t-{x['tipo']}") for x in filas),
-              class_="linea") if filas else self.vacio("Sin actividad."),
-            sesion=sesion)
+              class_="linea") if filas else vacio("Sin actividad."),
+            sesion=sesion, volver="/panel/ajustes", clase="angosta")
 
     # -- Productos -------------------------------------------------------------------------
 
     def productos(self, sesion, aviso=None) -> Html:
         return self.pagina(
-            "productos", "Productos",
+            "ajustes", "Productos y precios",
             h("p", "De aquí salen los precios. Si un texto trae otro precio, no se puede aprobar.", class_="tenue"),
             h("div", (h("a", self.foto(p["foto"]) if p["foto"] else h("span", "Sin foto", class_="sinfoto"),
                         h("div", h("div", self.ejemplo(p), not p["activo"] and h("span", "Desactivado", class_="estado"),
-                                   class_="chapas"),
+                                   class_="marcas"),
                           h("b", p["nombre"]), h("p", mostrar(p["precio_centavos"]), class_="precio"),
                           h("p", self._vigencia(p), class_="tenue")),
                         href=f"/panel/productos/{p['id']}", class_="tarjeta") for p in self.a.productos()),
               class_="lista"),
             h("section", h("h2", "Agregar producto"), self._ficha_producto(sesion, None)),
-            sesion=sesion, aviso=aviso)
+            sesion=sesion, aviso=aviso, volver="/panel/ajustes")
 
     def producto(self, sesion, p: dict, aviso=None) -> Html:
-        return self.pagina("productos", p["nombre"], self._ficha_producto(sesion, p), sesion=sesion, aviso=aviso,
-                           volver="/panel/productos")
+        return self.pagina("ajustes", p["nombre"], self._ficha_producto(sesion, p), sesion=sesion, aviso=aviso,
+                           volver="/panel/productos", clase="angosta")
 
     def _vigencia(self, p: dict) -> str:
         hoy = self.a.reloj().astimezone(self.a.tz).date().isoformat()
@@ -462,7 +497,7 @@ class Vistas:
 
     def _ficha_producto(self, sesion, p: dict | None) -> Html:
         p = p or {}
-        return h("form", self._csrf(sesion),
+        return h("form", csrf(sesion),
                  h("label", "Nombre", h("input", name="nombre", value=p.get("nombre", ""), required=True, maxlength=120)),
                  h("label", "Precio en lempiras",
                    h("input", name="precio", inputmode="decimal", required=True, placeholder="0.00",
@@ -474,29 +509,30 @@ class Vistas:
                  p.get("foto") and self.foto(p["foto"], alt=p["nombre"]),
                  h("label", "Foto" if not p.get("foto") else "Cambiar foto",
                    h("input", type="file", name="foto", accept="image/*")),
-                 p and h("label", h("input", type="checkbox", name="activo", value="1", checked=bool(p["activo"])),
+                 bool(p) and h("label", h("input", type="checkbox", name="activo", value="1", checked=bool(p["activo"])),
                          "Activo", class_="opcion"),
                  h("button", "Guardar" if p else "Agregar", class_="principal"), method="post",
                  action=f"/panel/productos/{p['id']}" if p else "/panel/productos",
                  enctype="multipart/form-data", class_="ficha", data_una_vez=True)
 
 
-def entrar(csrf: str, simulado: bool, error: str = "") -> Html:
-    return documento("Entrar", h(
-        "main", h("h1", "Panel de publicaciones"), h("p", "Multiplanet", class_="tenue"),
-        error and h("p", error, class_="nota error", role="alert"),
-        h("form", h("input", type="hidden", name="csrf", value=csrf),
-          h("label", "Usuario", h("input", name="usuario", autocomplete="username", autocapitalize="none", required=True,
-                                  autofocus=True)),
-          h("label", "Contraseña", h("input", type="password", name="clave", autocomplete="current-password",
-                                     required=True)),
-          h("button", "Entrar", class_="principal"), method="post", action="/panel/entrar", class_="ficha"),
-        simulado and h("p", "Modo simulado: nada sale en Facebook.", class_="tenue"), class_="entrada"))
+HORARIO = {"investigador": "5:00 a. m.", "redactor": "5:40 a. m.", "imagenes": "6:20 a. m.", "critico": "7:00 a. m.",
+           "analista": "los lunes a las 5:20 a. m."}
 
 
-def mensaje(titulo: str, texto: str) -> Html:
-    return documento(titulo, h("main", h("h1", titulo), h("p", texto),
-                               h("a", "Ir al panel", href="/panel", class_="boton"), class_="entrada"))
+def como_conectar(rol: str) -> str:
+    if rol == "video":
+        return ("Guardá la dirección como AGENTE_VIDEO donde corra el programa de la carpeta «video» (GitHub Actions o tu "
+                "computadora). El programa pregunta si hay trabajo, arma el video y lo entrega.")
+    app = "ChatGPT, que es quien hace las imágenes" if rol == "imagenes" else "Claude o ChatGPT"
+    cuando = HORARIO[rol] if rol == "analista" else f"cada día a las {HORARIO[rol]}"
+    return f"Agregá la dirección como conector en {app}, y programá una tarea {cuando} con este encargo:"
+
+
+def encargo(rol: str) -> str:
+    return (f"Sos el {nombre_agente(rol).lower()} de Multiplanet. Usá solo el conector multiplanet-{rol}. Llamá tomar_tarea, hacé "
+            "lo que pide siguiendo las instrucciones del conector y entregalo. Repetí hasta que diga que no hay más tareas. "
+            "No me hagás preguntas: si algo no se puede, usá fallar_tarea y explicá por qué.")
 
 
 def _dmy(iso: str) -> str:

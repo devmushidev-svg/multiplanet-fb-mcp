@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import re
 import sqlite3
 import threading
@@ -23,11 +24,17 @@ from . import precios
 
 ESTADOS = ("borrador", "pendiente", "aprobado", "publicando", "publicado",
            "fallido", "desconocido", "rechazado")
+MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre",
+         "diciembre")
+DIAS_LARGOS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 PAGINAS = {"tocoa": "Multiplanet Tocoa", "floristeria": "Multiplanet Floristería"}
 CORREGIBLES = ("borrador", "pendiente", "aprobado", "fallido", "rechazado")
 MAX_TEXTO = 5000
 MAX_FOTOS = 10
 MAX_PIXELES = 24_000_000
+MAX_VIDEO = 40 * 1024 * 1024
+DESHECHA = "Se deshizo la aprobación"
+ARREPENTIRSE = timedelta(minutes=1)  # lo aprobado «para ahora» espera esto, por si fue un error
 ATRASO_MAXIMO = timedelta(hours=2)  # más tarde que esto, una persona vuelve a decidir
 
 # Cada elemento es una versión del esquema (PRAGMA user_version). Para sumar, por ejemplo,
@@ -135,6 +142,21 @@ CREATE TABLE direcciones (  -- una por agente; se guarda solo la huella
     rol TEXT PRIMARY KEY, token_sha TEXT NOT NULL UNIQUE, creado TEXT NOT NULL, visto TEXT
 );
 CREATE TABLE ajustes (clave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+""", """
+CREATE TABLE videos (sha TEXT PRIMARY KEY, bytes INTEGER NOT NULL, creado TEXT NOT NULL);
+CREATE TABLE version_videos (
+    borrador_id INTEGER NOT NULL, version INTEGER NOT NULL, sha TEXT NOT NULL REFERENCES videos(sha),
+    frases TEXT NOT NULL,  -- lo que se lee en el video, para revisar sus precios
+    PRIMARY KEY (borrador_id, version),
+    FOREIGN KEY (borrador_id, version) REFERENCES borrador_versiones(borrador_id, version)
+);
+CREATE TRIGGER version_videos_fijos BEFORE UPDATE ON version_videos
+    BEGIN SELECT RAISE(ABORT, 'Las versiones no se modifican'); END;
+-- Lo que se fue aprendiendo: lo escribe el analista (con pruebas) o una persona. El redactor lo lee.
+CREATE TABLE aprendizajes (
+    id INTEGER PRIMARY KEY, texto TEXT NOT NULL, pagina TEXT, autor TEXT NOT NULL,
+    de_persona INTEGER NOT NULL, evidencia TEXT NOT NULL DEFAULT '[]', creado TEXT NOT NULL
+);
 """]
 
 
@@ -154,21 +176,64 @@ def desde_iso(s: str) -> datetime:
     return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
-class Almacen:
-    def __init__(self, carpeta: Path, tz: ZoneInfo, simulado: bool, reloj=None):
-        self.tz, self.simulado = tz, simulado
+def hora_12(hhmm: str) -> str:
+    h, m = map(int, hhmm.split(":"))
+    return f"{h % 12 or 12}:{m:02d} {'a. m.' if h < 12 else 'p. m.'}"
+
+
+_turno_foto = threading.Lock()
+
+
+def ruta_foto(carpeta: Path, sha: str, chica: bool = False) -> Path:
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise NoExiste("Esa foto no existe.")
+    return carpeta / f"{sha}{'-m' if chica else ''}.jpg"
+
+
+def escribir_foto(datos: bytes, carpeta: Path) -> tuple[str, int, int]:
+    """Guarda la foto (y una miniatura) como JPEG sin GPS, con nombre según su contenido."""
+    # La VM le da poca memoria al servicio: se decodifica ya reducido, sin copias y de a una foto.
+    try:
+        with _turno_foto, PILImage.open(io.BytesIO(datos), formats=["JPEG", "PNG", "WEBP", "GIF", "BMP"]) as im:
+            tope = MAX_PIXELES if im.format == "JPEG" else MAX_PIXELES // 3
+            if im.width * im.height > tope:
+                raise Conflicto(f"La foto es demasiado grande (máximo {tope // 10**6} megapíxeles).")
+            escala = min(1, 2048 / max(im.size))
+            im.draft("RGB", (int(im.width * escala), int(im.height * escala)))
+            if im.mode == "P":
+                im = im.convert("RGBA")
+            im.thumbnail((2048, 2048))
+            ImageOps.exif_transpose(im, in_place=True)
+            if im.mode in ("RGBA", "LA"):  # lo transparente queda blanco, no negro
+                im = im.convert("RGBA")
+                im = PILImage.alpha_composite(PILImage.new("RGBA", im.size, "white"), im)
+            im = im.convert("RGB")
+            grande = io.BytesIO()
+            im.save(grande, "JPEG", quality=88, optimize=True)
+            ancho, alto = im.size
+            im.thumbnail((480, 480))
+            chica = io.BytesIO()
+            im.save(chica, "JPEG", quality=78)
+    except (OSError, SyntaxError, ValueError, PILImage.DecompressionBombError):
+        raise Conflicto("El archivo no es una foto válida (JPG, PNG, WEBP, GIF o BMP).") from None
+    sha = hashlib.sha256(grande.getvalue()).hexdigest()
+    ruta_foto(carpeta, sha).write_bytes(grande.getvalue())
+    ruta_foto(carpeta, sha, chica=True).write_bytes(chica.getvalue())
+    return sha, ancho, alto
+
+
+class Base:
+    """Una base SQLite con migraciones. La comparten las publicaciones y los pedidos."""
+
+    def __init__(self, ruta: Path, reloj=None):
+        self.ruta = ruta
         self.reloj = reloj or (lambda: datetime.now(timezone.utc))
-        # Lo simulado y lo real viven en archivos distintos: nada aprobado en una prueba
-        # puede terminar publicado de verdad.
-        self.ruta = carpeta / ("panel-simulado.db" if simulado else "panel.db")
-        self.fotos = carpeta / "panel-fotos"
-        self.fotos.mkdir(parents=True, exist_ok=True)
-        self._turno_foto = threading.Lock()
         with self._conexion() as cx:
             cx.execute("PRAGMA journal_mode=WAL")
         self._migrar()
 
-    # -- conexión --------------------------------------------------------------------------
+    def _migraciones(self) -> list[str]:
+        raise NotImplementedError
 
     @contextmanager
     def _conexion(self):
@@ -195,13 +260,28 @@ class Almacen:
     def _migrar(self) -> None:
         with self.tx() as cx:
             actual = cx.execute("PRAGMA user_version").fetchone()[0]
-            for numero, sql in enumerate(MIGRACIONES[actual:], actual + 1):
+            for numero, sql in enumerate(self._migraciones()[actual:], actual + 1):
                 for sentencia in _sentencias(sql):
                     cx.execute(sentencia)
                 cx.execute(f"PRAGMA user_version={numero}")
 
     def ahora(self) -> str:
         return iso(self.reloj())
+
+
+class Almacen(Base):
+    def __init__(self, carpeta: Path, tz: ZoneInfo, simulado: bool, reloj=None):
+        self.tz, self.simulado = tz, simulado
+        self.arrepentirse = ARREPENTIRSE
+        self.fotos, self.videos = carpeta / "panel-fotos", carpeta / "panel-videos"
+        self.fotos.mkdir(parents=True, exist_ok=True)
+        self.videos.mkdir(exist_ok=True)
+        # Lo simulado y lo real viven en archivos distintos: nada aprobado en una prueba
+        # puede terminar publicado de verdad.
+        super().__init__(carpeta / ("panel-simulado.db" if simulado else "panel.db"), reloj)
+
+    def _migraciones(self) -> list[str]:
+        return MIGRACIONES
 
     def _dia(self, momento: str | None) -> "datetime.date":
         """Día (en Honduras) en que saldría; si no tiene fecha o ya pasó, hoy."""
@@ -212,33 +292,7 @@ class Almacen:
     def guardar_foto(self, datos: bytes, origen: str | None = None) -> str:
         """Guarda una copia propia (JPEG, sin ubicación GPS) con nombre según su contenido.
         Así la foto aprobada es exactamente la que se publica, aunque la bandeja cambie."""
-        # La VM le da poca memoria al servicio: se decodifica ya reducido, sin copias y de a una foto.
-        try:
-            with self._turno_foto, PILImage.open(io.BytesIO(datos), formats=["JPEG", "PNG", "WEBP", "GIF", "BMP"]) as im:
-                tope = MAX_PIXELES if im.format == "JPEG" else MAX_PIXELES // 3
-                if im.width * im.height > tope:
-                    raise Conflicto(f"La foto es demasiado grande (máximo {tope // 10**6} megapíxeles).")
-                escala = min(1, 2048 / max(im.size))
-                im.draft("RGB", (int(im.width * escala), int(im.height * escala)))
-                if im.mode == "P":
-                    im = im.convert("RGBA")
-                im.thumbnail((2048, 2048))
-                ImageOps.exif_transpose(im, in_place=True)
-                if im.mode in ("RGBA", "LA"):  # lo transparente queda blanco, no negro
-                    im = im.convert("RGBA")
-                    im = PILImage.alpha_composite(PILImage.new("RGBA", im.size, "white"), im)
-                im = im.convert("RGB")
-                grande = io.BytesIO()
-                im.save(grande, "JPEG", quality=88, optimize=True)
-                ancho, alto = im.size
-                im.thumbnail((480, 480))
-                chica = io.BytesIO()
-                im.save(chica, "JPEG", quality=78)
-        except (OSError, SyntaxError, ValueError, PILImage.DecompressionBombError):
-            raise Conflicto("El archivo no es una foto válida (JPG, PNG, WEBP, GIF o BMP).") from None
-        sha = hashlib.sha256(grande.getvalue()).hexdigest()
-        self.ruta_foto(sha).write_bytes(grande.getvalue())
-        self.ruta_foto(sha, chica=True).write_bytes(chica.getvalue())
+        sha, ancho, alto = escribir_foto(datos, self.fotos)
         with self.tx() as cx:
             cx.execute("INSERT INTO fotos VALUES (?,?,?,?,?,?) ON CONFLICT(sha) DO UPDATE SET "
                        "origen_nombre=coalesce(excluded.origen_nombre, origen_nombre), "
@@ -248,9 +302,26 @@ class Almacen:
         return sha
 
     def ruta_foto(self, sha: str, chica: bool = False) -> Path:
+        return ruta_foto(self.fotos, sha, chica)
+
+    def guardar_video(self, temporal: Path) -> str:
+        """`temporal` es un archivo ya completo en la carpeta de videos; queda con nombre según su contenido."""
+        with temporal.open("rb") as f:
+            cabeza = f.read(12)
+            f.seek(0)
+            sha = hashlib.file_digest(f, "sha256").hexdigest()
+        if cabeza[4:8] != b"ftyp":
+            raise Conflicto("El archivo no es un video MP4.")
+        tamano = temporal.stat().st_size
+        temporal.replace(self.ruta_video(sha))
+        with self.tx() as cx:
+            cx.execute("INSERT OR IGNORE INTO videos VALUES (?,?,?)", (sha, tamano, self.ahora()))
+        return sha
+
+    def ruta_video(self, sha: str) -> Path:
         if not re.fullmatch(r"[0-9a-f]{64}", sha):
-            raise NoExiste("Esa foto no existe.")
-        return self.fotos / f"{sha}{'-m' if chica else ''}.jpg"
+            raise NoExiste("Ese video no existe.")
+        return self.videos / f"{sha}.mp4"
 
     def origenes(self, shas: list[str]) -> list[tuple[str, str]]:
         """(nombre, huella) de los archivos de la bandeja de donde salieron estas fotos."""
@@ -314,15 +385,16 @@ class Almacen:
             return self._crear_borrador(cx, texto, pagina, autor, fotos, productos, programado, listo, tipo, es_ejemplo)
 
     def _crear_borrador(self, cx, texto, pagina, autor, fotos=(), productos=(), programado=None, listo=True,
-                        tipo="agente", es_ejemplo=False) -> int:
+                        tipo="agente", es_ejemplo=False, video=None, nota="") -> int:
         ahora = self.ahora()
         id = cx.execute("INSERT INTO borradores (estado, es_ejemplo, creado, actualizado) VALUES (?,?,?,?)",
                         ("pendiente" if listo else "borrador", int(es_ejemplo), ahora, ahora)).lastrowid
-        self._guardar_version(cx, id, 1, texto, pagina, autor, fotos, productos, programado)
+        self._guardar_version(cx, id, 1, texto, pagina, autor, fotos, productos, programado, nota, video)
         self._anotar(cx, tipo, autor, "Creó un borrador", _corto(texto), ref=("borrador", id), es_ejemplo=es_ejemplo)
         return id
 
-    def _guardar_version(self, cx, id, version, texto, pagina, autor, fotos, productos, programado, nota="") -> None:
+    def _guardar_version(self, cx, id, version, texto, pagina, autor, fotos, productos, programado, nota="",
+                         video: dict | None = None) -> None:
         texto = texto.replace("\r\n", "\n").strip()
         fotos, productos = list(dict.fromkeys(fotos)), list(dict.fromkeys(productos))
         if pagina not in PAGINAS:
@@ -341,6 +413,9 @@ class Almacen:
         cx.executemany("INSERT INTO version_fotos VALUES (?,?,?,?)",
                        [(id, version, i, sha) for i, sha in enumerate(fotos)])
         cx.executemany("INSERT INTO version_productos VALUES (?,?,?)", [(id, version, p) for p in productos])
+        if video:
+            cx.execute("INSERT INTO version_videos VALUES (?,?,?,?)",
+                       (id, version, video["sha"], json.dumps(video["frases"], ensure_ascii=False)))
 
     def _fila(self, cx, id: int) -> sqlite3.Row:
         f = cx.execute("SELECT * FROM borradores WHERE id=?", (id,)).fetchone()
@@ -356,13 +431,18 @@ class Almacen:
         v["productos"] = [dict(f) for f in cx.execute(
             "SELECT p.* FROM productos p JOIN version_productos v ON v.producto_id=p.id "
             "WHERE v.borrador_id=? AND v.version=? ORDER BY p.id", (id, version))]
+        f = cx.execute("SELECT sha, frases FROM version_videos WHERE borrador_id=? AND version=?", (id, version)).fetchone()
+        v["video"] = {"sha": f["sha"], "frases": json.loads(f["frases"])} if f else None
         return v
 
     def _revisar(self, v: dict) -> precios.Revision:
-        return precios.revisar(v["texto"], v["productos"], self._dia(v["programado_para"]), bool(v["fotos"]))
+        return precios.revisar(todo_el_texto(v), v["productos"], self._dia(v["programado_para"]), bool(v["fotos"]))
 
     def _nueva_version(self, cx, fila, desde_estados, hacia: str, **contenido) -> int:
+        """El video sigue siendo el de la versión anterior, salvo que se diga otra cosa (`video=None` lo quita)."""
         nueva = fila["version"] + 1
+        if "video" not in contenido:
+            contenido["video"] = self._version(cx, fila["id"], fila["version"])["video"]
         self._guardar_version(cx, fila["id"], nueva, **contenido)
         # Lo que estuviera en cola con la versión anterior ya no sale.
         cx.execute("UPDATE publicaciones SET estado='cancelado', terminado=? WHERE borrador_id=? AND estado='en_cola'",
@@ -383,7 +463,8 @@ class Almacen:
                             "Revisalo de nuevo.")
 
     def corregir(self, id: int, version_vista: int, autor: str, texto: str, pagina: str, fotos: list[str],
-                 productos: list[int], programado: datetime | None, tipo: str = "persona", nota: str = "") -> int:
+                 productos: list[int], programado: datetime | None, tipo: str = "persona", nota: str = "",
+                 con_video: bool = True) -> int:
         """Guarda una versión nueva y la deja pendiente. Cualquier aprobación anterior deja de valer."""
         with self.tx() as cx:
             fila = self._fila(cx, id)
@@ -391,7 +472,8 @@ class Almacen:
             if fila["estado"] not in CORREGIBLES:
                 raise Conflicto(f"No se puede corregir un borrador {fila['estado']}.")
             nueva = self._nueva_version(cx, fila, CORREGIBLES, "pendiente", texto=texto, pagina=pagina, autor=autor,
-                                        fotos=fotos, productos=productos, programado=programado, nota=nota)
+                                        fotos=fotos, productos=productos, programado=programado, nota=nota,
+                                        **({} if con_video else {"video": None}))
             self._anotar(cx, tipo, autor, "Corrigió un borrador", f"Versión {nueva}. {_corto(texto)}",
                          ref=("borrador", id))
         return nueva
@@ -411,7 +493,7 @@ class Almacen:
             if not revision.ok:
                 raise Conflicto("No se puede aprobar todavía. " + " ".join(revision.problemas))
             ahora = self.ahora()
-            sale = max(v["programado_para"] or ahora, ahora)
+            sale = max(v["programado_para"] or "", iso(self.reloj() + self.arrepentirse))
             cx.execute("INSERT INTO aprobaciones (borrador_id, version, decision, usuario, creado) "
                        "VALUES (?,?,'aprobado',?,?)", (id, version_vista, usuario, ahora))
             cx.execute("INSERT INTO publicaciones (clave, borrador_id, version, pagina, estado, sale, simulado, creado)"
@@ -422,6 +504,18 @@ class Almacen:
             self._anotar(cx, "persona", usuario, "Aprobó un borrador", f"Versión {version_vista}",
                          ref=("borrador", id))
         return "aprobado"
+
+    def deshacer(self, id: int, version_vista: int, usuario: str) -> int:
+        """Se arrepintió de aprobar. Vuelve a pendiente con otro número: hará falta aprobarla de nuevo."""
+        with self.tx() as cx:
+            fila = self._fila(cx, id)
+            self._exigir_version(fila, version_vista)
+            if fila["estado"] != "aprobado":
+                raise Conflicto("Ya no se puede deshacer: " + ("ya salió." if fila["estado"] == "publicado"
+                                                             else f"está en «{fila['estado']}»."))
+            nueva = self._copiar(cx, fila, ("aprobado",), usuario, DESHECHA)
+            self._anotar(cx, "persona", usuario, "Deshizo una aprobación", ref=("borrador", id))
+        return nueva
 
     def rechazar(self, id: int, version_vista: int, usuario: str, motivo: str = "") -> None:
         with self.tx() as cx:
@@ -488,7 +582,7 @@ class Almacen:
                                (ahora, pub["id"]))
                     continue
                 # La tabla pudo cambiar después de aprobar: se revisa otra vez antes de salir.
-                motivos = precios.revisar(v["texto"], v["productos"], self._dia(None)).problemas
+                motivos = precios.revisar(todo_el_texto(v), v["productos"], self._dia(None)).problemas
                 if self.reloj() - desde_iso(pub["sale"]) > ATRASO_MAXIMO:
                     motivos.append("El servidor estuvo apagado a la hora programada.")
                 if motivos:
@@ -499,7 +593,7 @@ class Almacen:
                     continue
                 cx.execute("UPDATE publicaciones SET estado='publicando', iniciado=? WHERE id=?", (ahora, pub["id"]))
                 self._mover(cx, fila["id"], ("aprobado",), "publicando")
-                return {**dict(pub), "texto": v["texto"], "fotos": v["fotos"]}
+                return {**dict(pub), "texto": v["texto"], "fotos": v["fotos"], "video": v["video"]}
 
     def terminar(self, publicacion_id: int, estado: str, post_id: str | None = None, error: str | None = None) -> None:
         assert estado in ("publicado", "fallido", "desconocido")
@@ -586,6 +680,38 @@ class Almacen:
             return [self._completo(cx, f) for f in cx.execute(
                 f"SELECT * FROM borradores {donde} ORDER BY actualizado DESC, id DESC LIMIT ?", (*estados, limite))]
 
+    def por_revisar(self) -> list[int]:
+        """Lo que espera a una persona, empezando por lo que sale antes."""
+        with self._conexion() as cx:
+            return [f[0] for f in cx.execute(
+                "SELECT b.id FROM borradores b JOIN borrador_versiones v ON v.borrador_id=b.id AND v.version=b.version "
+                "WHERE b.estado='pendiente' ORDER BY v.programado_para IS NULL, v.programado_para, b.id")]
+
+    # -- aprendizajes ----------------------------------------------------------------------
+
+    def aprendizajes(self, pagina: str | None = None) -> list[dict]:
+        with self._conexion() as cx:
+            return [dict(f) | {"evidencia": json.loads(f["evidencia"])} for f in cx.execute(
+                "SELECT * FROM aprendizajes WHERE ?1 IS NULL OR pagina IS NULL OR pagina=?1 "
+                "ORDER BY de_persona DESC, id DESC", (pagina,))]
+
+    def agregar_regla(self, texto: str, pagina: str | None, usuario: str) -> None:
+        texto = " ".join(texto.split())[:300]
+        if len(texto) < 5 or (pagina and pagina not in PAGINAS):
+            raise Conflicto("Escribí la regla con tus palabras.")
+        with self.tx() as cx:
+            if cx.execute("SELECT count(*) FROM aprendizajes WHERE de_persona=1").fetchone()[0] >= 20:
+                raise Conflicto("Ya hay 20 reglas: quitá una antes de agregar otra.")
+            cx.execute("INSERT INTO aprendizajes (texto, pagina, autor, de_persona, creado) VALUES (?,?,?,1,?)",
+                       (texto, pagina or None, usuario, self.ahora()))
+            self._anotar(cx, "persona", usuario, "Agregó una regla para los agentes", texto)
+
+    def quitar_aprendizaje(self, id: int, usuario: str) -> None:
+        with self.tx() as cx:
+            f = cx.execute("DELETE FROM aprendizajes WHERE id=? RETURNING texto", (id,)).fetchone()
+            if f:
+                self._anotar(cx, "persona", usuario, "Quitó una regla de los agentes", f["texto"])
+
     def conteos(self) -> dict[str, int]:
         with self._conexion() as cx:
             return dict(cx.execute("SELECT estado, count(*) FROM borradores GROUP BY estado").fetchall())
@@ -611,6 +737,11 @@ class Almacen:
                 "JOIN borrador_versiones v ON v.borrador_id=p.borrador_id AND v.version=p.version "
                 "LEFT JOIN resultados r ON r.id=(SELECT id FROM resultados WHERE publicacion_id=p.id "
                 "ORDER BY medido DESC LIMIT 1) WHERE p.estado='publicado' ORDER BY p.terminado DESC LIMIT 100")]
+
+
+def todo_el_texto(v: dict) -> str:
+    """El texto y lo que se lee en el video: los precios se revisan en los dos."""
+    return "\n".join([v["texto"], *(v["video"]["frases"] if v.get("video") else [])])
 
 
 def _corto(texto: str, n: int = 90) -> str:

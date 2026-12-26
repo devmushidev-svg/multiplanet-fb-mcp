@@ -10,8 +10,12 @@ import ipaddress
 import re
 import secrets
 from datetime import timedelta
+from typing import TYPE_CHECKING
 
-from .datos import Almacen, iso
+from .datos import iso
+
+if TYPE_CHECKING:
+    from .pedidos import Pedidos
 
 N, R, P = 2 ** 14, 8, 1          # ~16 MB por intento: suficiente y seguro para una VM chica
 DURACION = timedelta(days=7)
@@ -59,9 +63,10 @@ class Bloqueado(Exception):
 
 
 class Acceso:
-    def __init__(self, almacen: Almacen, usuario: str, clave_hash: str):
-        self.almacen, self.usuario, self.clave_hash = almacen, usuario, clave_hash
-        self.credencial = _sha(f"{usuario}\n{clave_hash}")  # cambiar la contraseña cierra las sesiones
+    """Entran el dueño (usuario y contraseña del servidor) y el equipo (los crea el dueño; solo ven pedidos)."""
+
+    def __init__(self, base: Pedidos, usuario: str, clave_hash: str):
+        self.base, self.usuario, self.clave_hash = base, usuario, clave_hash
         self._turno = asyncio.Lock()  # de a uno: ni ráfagas de memoria ni carreras en el conteo
 
     @staticmethod
@@ -75,37 +80,55 @@ class Acceso:
             return str(dir_.ipv4_mapped)
         return str(ipaddress.ip_network(f"{dir_}/64", strict=False)) if dir_.version == 6 else str(dir_)
 
+    def es_dueno(self, nombre: str) -> bool:
+        return hmac.compare_digest(" ".join(nombre.split()).lower().encode(), self.usuario.lower().encode())
+
+    def _cuenta(self, nombre: str) -> tuple[str, str] | None:
+        if self.es_dueno(nombre):
+            return self.usuario, self.clave_hash
+        u = self.base.usuario(nombre)
+        return (u["nombre"], u["clave_hash"]) if u else None
+
     async def entrar(self, usuario: str, clave: str, ip: str) -> str | None:
         """Devuelve el token de sesión, None si los datos están mal, o lanza Bloqueado."""
-        origen, a = self.origen(ip), self.almacen
+        origen, b = self.origen(ip), self.base
         async with self._turno:
-            limite = iso(a.reloj() - VENTANA)
-            with a.tx() as cx:
+            limite = iso(b.reloj() - VENTANA)
+            with b.tx() as cx:
                 cx.execute("DELETE FROM intentos WHERE creado<?", (limite,))
                 if cx.execute("SELECT count(*) FROM intentos WHERE origen=?", (origen,)).fetchone()[0] >= MAX_INTENTOS:
                     raise Bloqueado
-                cx.execute("INSERT INTO intentos VALUES (?,?)", (origen, a.ahora()))
-            clave_ok = await asyncio.to_thread(verificar, clave[:1024], self.clave_hash)
-            usuario_ok = hmac.compare_digest(usuario.strip().lower().encode(), self.usuario.lower().encode())
-            if not (clave_ok and usuario_ok):
+                cx.execute("INSERT INTO intentos VALUES (?,?)", (origen, b.ahora()))
+            cuenta = self._cuenta(usuario[:80])
+            # Con un usuario que no existe se hace el mismo trabajo, para no delatar cuáles existen.
+            clave_ok = await asyncio.to_thread(verificar, clave[:1024], cuenta[1] if cuenta else self.clave_hash)
+            if not (clave_ok and cuenta):
                 return None
             token = secrets.token_urlsafe(32)
-            with a.tx() as cx:
+            with b.tx() as cx:
                 cx.execute("DELETE FROM intentos WHERE origen=?", (origen,))
-                cx.execute("DELETE FROM sesiones WHERE vence<?", (a.ahora(),))
+                cx.execute("DELETE FROM sesiones WHERE vence<?", (b.ahora(),))
                 cx.execute("INSERT INTO sesiones VALUES (?,?,?,?,?)",
-                           (_sha(token), self.usuario, secrets.token_urlsafe(32), self.credencial,
-                            iso(a.reloj() + DURACION)))
+                           (_sha(token), cuenta[0], secrets.token_urlsafe(32), _credencial(*cuenta),
+                            iso(b.reloj() + DURACION)))
             return token
 
     def sesion(self, token: str | None) -> dict | None:
+        """Cambiar la contraseña o quitar a alguien del equipo cierra sus sesiones."""
         if not token:
             return None
-        with self.almacen._conexion() as cx:
-            f = cx.execute("SELECT * FROM sesiones WHERE token_sha=? AND vence>? AND credencial=?",
-                           (_sha(token), self.almacen.ahora(), self.credencial)).fetchone()
-        return dict(f) if f else None
+        with self.base._conexion() as cx:
+            f = cx.execute("SELECT * FROM sesiones WHERE token_sha=? AND vence>?",
+                           (_sha(token), self.base.ahora())).fetchone()
+        cuenta = f and self._cuenta(f["usuario"])
+        if not cuenta or _credencial(*cuenta) != f["credencial"]:
+            return None
+        return dict(f) | {"dueno": self.es_dueno(f["usuario"])}
 
     def salir(self, token: str) -> None:
-        with self.almacen.tx() as cx:
+        with self.base.tx() as cx:
             cx.execute("DELETE FROM sesiones WHERE token_sha=?", (_sha(token),))
+
+
+def _credencial(usuario: str, clave_hash: str) -> str:
+    return _sha(f"{usuario}\n{clave_hash}")

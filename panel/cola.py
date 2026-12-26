@@ -1,6 +1,8 @@
 """La cola de trabajo diario. El servidor reparte; cada agente toma lo suyo, lo entrega y se va.
 
     investigar → escribir (una por página) → imagen → criticar → «Por aprobar» → una persona
+                                                                       └→ video (uno al día, aparte)
+    los lunes: analizar lo que la persona aprobó, corrigió y rechazó
 
 Los agentes no se hablan entre ellos ni deciden quién sigue. Si uno falla o no aparece, la cadena sigue
 sin él hasta donde se pueda, y queda avisado en el panel. Nada de aquí aprueba ni publica.
@@ -22,19 +24,27 @@ ROLES = {  # rol: (nombre, tipo de tarea, qué hace)
     "redactor": ("Redactor", "escribir", "Elige la idea, escribe el texto y pide la imagen."),
     "imagenes": ("Imágenes", "imagen", "Hace la imagen que pidió el redactor."),
     "critico": ("Crítico", "criticar", "Busca errores antes de que te llegue a vos."),
+    "video": ("Video", "video", "Arma un video corto con la foto y el texto ya revisados. Es un programa, no una IA."),
+    "analista": ("Analista", "analizar", "Los lunes mira qué aprobaste, corregiste y rechazaste, y saca reglas."),
 }
-NOMBRE_TIPO = {"investigar": "Investigar", "escribir": "Escribir", "imagen": "Hacer imagen", "criticar": "Revisar"}
+OPCIONALES = ("video", "analista")  # sin dirección no se les crea trabajo; el resto sigue igual
+NOMBRE_TIPO = {"investigar": "Investigar", "escribir": "Escribir", "imagen": "Hacer imagen", "criticar": "Revisar",
+               "video": "Hacer video", "analizar": "Sacar aprendizajes"}
 ROL_DE = {tipo: rol for rol, (_, tipo, _) in ROLES.items()}
 DESDE, HASTA = time(4, 50), time(18, 0)   # a qué horas (Honduras) se crean las tareas del día
 RESERVA = timedelta(minutes=45)           # tiempo para entregar una tarea tomada
 ESPERA = timedelta(hours=2)               # tiempo para que alguien la tome
+ESPERA_VIDEO = timedelta(hours=8)         # su programa pasa pocas veces al día
 MAX_INTENTOS = 2
 MAX_VUELTAS = 2                           # correcciones pedidas por el crítico; después decide la persona
 MEMORIA = timedelta(days=90)
+MAX_FRASE = 60                            # lo que se alcanza a leer en unos segundos de video
+DECISIONES_MINIMAS = 8                    # con menos, cualquier «aprendizaje» es casualidad
+MIRAR = timedelta(days=28)
 
 
 def nombre(rol: str) -> str:
-    return f"Agente {ROLES[rol][0].lower()}" if rol != "imagenes" else "Agente de imágenes"
+    return {"imagenes": "Agente de imágenes", "video": "Agente de video"}.get(rol) or f"Agente {ROLES[rol][0].lower()}"
 
 
 def limpiar_url(url: str) -> str:
@@ -121,7 +131,7 @@ class Cola:
             "INSERT OR IGNORE INTO tareas (clave, dia, tipo, pagina, vuelta, borrador_id, version, entrada, limite,"
             " creado, actualizado) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (f"{dia}:{tipo}:{pagina or ''}:{vuelta}", dia, tipo, pagina, vuelta, borrador_id, version,
-             _json(entrada), iso(self.a.reloj() + ESPERA), ahora, ahora)).rowcount == 1
+             _json(entrada), iso(self.a.reloj() + (ESPERA_VIDEO if tipo == "video" else ESPERA)), ahora, ahora)).rowcount == 1
 
     def vuelta(self) -> None:
         """La corre el servidor cada pocos segundos: crea el día y cierra lo que se quedó sin hacer."""
@@ -129,6 +139,8 @@ class Cola:
             local = self.a.reloj().astimezone(self.a.tz)
             if self._encendida(cx) and DESDE <= local.time() < HASTA:
                 self._crear(cx, local.date().isoformat(), "investigar")
+                if local.weekday() == 0 and self._tiene_direccion(cx, "analista") and self._ya_hay_que_analizar(cx):
+                    self._crear(cx, local.date().isoformat(), "analizar")
             for t in cx.execute("SELECT * FROM tareas WHERE estado IN ('lista','reservada') AND limite<=? ORDER BY id",
                                 (self.a.ahora(),)).fetchall():
                 if not self._vigente(cx, t):
@@ -141,6 +153,13 @@ class Cola:
                 else:
                     self._fallo(cx, t, f"Se tomó {t['intentos']} veces y nunca se entregó.")
 
+    @staticmethod
+    def _tiene_direccion(cx, rol: str) -> bool:
+        return cx.execute("SELECT 1 FROM direcciones WHERE rol=?", (rol,)).fetchone() is not None
+
+    def _ya_hay_que_analizar(self, cx) -> bool:
+        return len(self._decisiones(cx)) >= DECISIONES_MINIMAS
+
     # -- estados ---------------------------------------------------------------------------
 
     def _poner(self, cx, t, estado: str, **campos) -> None:
@@ -149,6 +168,11 @@ class Cola:
 
     def _vigente(self, cx, t) -> bool:
         """Si una persona ya corrigió, aprobó o rechazó el borrador, la tarea sobra."""
+        if t["tipo"] == "video":
+            motivo = self._sobra_video(cx, t)
+            if motivo:
+                self._poner(cx, t, "cancelada", error=motivo)
+            return not motivo
         if t["borrador_id"] is None:
             return True
         b = cx.execute("SELECT estado, version FROM borradores WHERE id=?", (t["borrador_id"],)).fetchone()
@@ -156,6 +180,19 @@ class Cola:
             return True
         self._poner(cx, t, "cancelada", error="Una persona se encargó del borrador.")
         return False
+
+    def _sobra_video(self, cx, t) -> str:
+        """El video sale de una publicación: si la persona la cambió o la rechazó, ya no sirve."""
+        origen = json.loads(t["entrada"])
+        b = self.a._fila(cx, origen["origen"])
+        if b["estado"] == "rechazado":
+            return "Rechazaste la publicación de donde salía."
+        return "Corregiste la publicación de donde salía." if self._texto_en(cx, b["id"], b["version"]) != \
+            self._texto_en(cx, b["id"], origen["de_version"]) else ""
+
+    @staticmethod
+    def _texto_en(cx, id: int, version: int) -> str:
+        return cx.execute("SELECT texto FROM borrador_versiones WHERE borrador_id=? AND version=?", (id, version)).fetchone()[0]
 
     def _fallo(self, cx, t, motivo: str) -> None:
         """Cierra la tarea y sigue sin ella: una pieza hecha a medias igual le llega a la persona."""
@@ -176,6 +213,18 @@ class Cola:
 
     def _a_la_persona(self, cx, borrador_id: int) -> None:
         self.a._mover(cx, borrador_id, ("borrador",), "pendiente")
+        self._crear_video(cx, borrador_id)
+
+    def _crear_video(self, cx, borrador_id: int) -> None:
+        """Un video al día, un día para cada página. Va aparte: si falla, la publicación con foto ya llegó."""
+        b = self.a._version(cx, borrador_id, self.a._fila(cx, borrador_id)["version"])
+        dia = self.hoy()
+        toca = list(PAGINAS)[date.fromisoformat(dia).toordinal() % len(PAGINAS)]
+        f = cx.execute("SELECT salida FROM tareas WHERE borrador_id=? AND tipo='escribir' AND estado='hecha' "
+                       "ORDER BY id DESC LIMIT 1", (borrador_id,)).fetchone()
+        frases = json.loads(f["salida"]).get("frases_video") if f else None
+        if b["pagina"] == toca and b["fotos"] and frases and self._tiene_direccion(cx, "video"):
+            self._crear(cx, dia, "video", toca, origen=borrador_id, de_version=b["version"], frases=frases)
 
     # -- lo que hacen los agentes ----------------------------------------------------------
 
@@ -199,7 +248,14 @@ class Cola:
         d = {"tarea_id": t["id"], "tipo": t["tipo"], "dia": t["dia"]}
         entrada = json.loads(t["entrada"])
         if t["tipo"] == "investigar":
-            return d | {"paginas": PAGINAS}
+            return d | {"paginas": PAGINAS, "aprendizajes": self._reglas(None)}
+        if t["tipo"] == "analizar":
+            return d | {"paginas": PAGINAS, "decisiones": self._decisiones(cx), "resultados": self._medidas(cx),
+                        "aprendizajes_actuales": self._reglas(None)}
+        if t["tipo"] == "video":
+            v = self.a._version(cx, entrada["origen"], entrada["de_version"])
+            return d | {"pagina": t["pagina"], "nombre_pagina": PAGINAS[t["pagina"]], "frases": entrada["frases"],
+                        "fotos": v["fotos"]}
         d |= {"pagina": t["pagina"], "nombre_pagina": PAGINAS[t["pagina"]], "correccion_numero": t["vuelta"]}
         b = self.a._version(cx, t["borrador_id"], t["version"]) if t["borrador_id"] else None
         if t["tipo"] == "escribir":
@@ -212,6 +268,7 @@ class Cola:
                 "SELECT v.texto FROM borradores b JOIN borrador_versiones v ON v.borrador_id=b.id AND "
                 "v.version=b.version WHERE v.pagina=? AND b.es_ejemplo=0 AND b.id IS NOT ? ORDER BY b.id DESC LIMIT 12",
                 (t["pagina"], t["borrador_id"]))]
+            d["aprendizajes"] = self._reglas(t["pagina"])
             d["rechazos_recientes"] = [f[0] for f in cx.execute(
                 "SELECT a.motivo FROM aprobaciones a JOIN borrador_versiones v ON v.borrador_id=a.borrador_id AND "
                 "v.version=a.version WHERE a.decision='rechazado' AND a.motivo<>'' AND v.pagina=? "
@@ -219,8 +276,46 @@ class Cola:
         if b:
             d |= {"texto": b["texto"], "productos_ligados": [_producto(p) for p in b["productos"]],
                   "fotos": b["fotos"] if t["tipo"] != "escribir" else [],
+                  "frases_video": self._frases(cx, t["borrador_id"]),
                   "fotos_producto": [p["foto"] for p in b["productos"] if p["foto"]] if t["tipo"] != "escribir" else []}
         return d | entrada
+
+    @staticmethod
+    def _frases(cx, borrador_id: int) -> list[str]:
+        f = cx.execute("SELECT salida FROM tareas WHERE borrador_id=? AND tipo='escribir' AND estado='hecha' "
+                       "ORDER BY id DESC LIMIT 1", (borrador_id,)).fetchone()
+        return json.loads(f["salida"]).get("frases_video", []) if f else []
+
+    def _reglas(self, pagina: str | None) -> list[str]:
+        return [x["texto"] + (f" (solo {x['pagina']})" if x["pagina"] and not pagina else "")
+                for x in self.a.aprendizajes(pagina)]
+
+    def _decisiones(self, cx) -> list[dict]:
+        """Qué hizo la persona con cada propuesta en las últimas semanas."""
+        filas = cx.execute(
+            "SELECT b.id, b.version, v.pagina, v.texto, v.autor, a.decision, a.motivo, a.creado, a.version AS vista "
+            "FROM aprobaciones a JOIN borradores b ON b.id=a.borrador_id JOIN borrador_versiones v "
+            "ON v.borrador_id=a.borrador_id AND v.version=a.version WHERE a.creado>=? AND b.es_ejemplo=0 AND a.id=("
+            "SELECT max(id) FROM aprobaciones WHERE borrador_id=b.id) ORDER BY a.id DESC LIMIT 60",
+            (iso(self.a.reloj() - MIRAR),)).fetchall()
+        r = []
+        for f in filas:
+            x = {"borrador": f["id"], "pagina": f["pagina"], "decision": f["decision"], "motivo": f["motivo"],
+                 "texto": f["texto"][:600]}
+            # Lo que la persona cambió a mano enseña más que un sí o un no.
+            de_agente = cx.execute(
+                "SELECT texto FROM borrador_versiones WHERE borrador_id=? AND version<? AND autor LIKE 'Agente%' "
+                "ORDER BY version DESC LIMIT 1", (f["id"], f["vista"])).fetchone()
+            if de_agente and not f["autor"].startswith("Agente") and de_agente["texto"] != f["texto"]:
+                x["antes_de_la_correccion"] = de_agente["texto"][:600]
+            r.append(x)
+        return r
+
+    def _medidas(self, cx) -> list[dict]:
+        return [dict(f) for f in cx.execute(
+            "SELECT p.borrador_id AS borrador, p.pagina, r.alcance, r.reacciones, r.comentarios, r.compartidos "
+            "FROM resultados r JOIN publicaciones p ON p.id=r.publicacion_id WHERE r.es_ejemplo=0 AND p.simulado=0 "
+            "AND r.medido>=? ORDER BY r.id DESC LIMIT 60", (iso(self.a.reloj() - MIRAR),))]
 
     def _abrir(self, cx, rol: str, tarea_id: int):
         """La tarea lista para entregar, o None si ya estaba entregada (repetir no hace nada)."""
@@ -253,6 +348,11 @@ class Cola:
             if t:
                 self._exigir_vigente(cx, t)
             return t is not None
+
+    def fotos_de(self, rol: str, tarea_id: int) -> list[str]:
+        with self.a._conexion() as cx:
+            t = self._abrir(cx, rol, tarea_id)
+            return self._encargo(cx, t)["fotos"] if t else []
 
     def fallar(self, rol: str, tarea_id: int, motivo: str) -> None:
         with self.a.tx() as cx:
@@ -299,7 +399,11 @@ class Cola:
                 self._crear_escribir(cx, t["dia"])
         return f"Entregado: {nuevos} nuevos, {repetidos} repetidos que no se guardaron."
 
-    def entregar_texto(self, rol: str, tarea_id: int, texto: str, encargo_imagen: str, productos: list[int]) -> str:
+    def entregar_texto(self, rol: str, tarea_id: int, texto: str, encargo_imagen: str, productos: list[int],
+                       frases_video: list[str] = ()) -> str:
+        frases = [f for f in (" ".join(x.split()) for x in frases_video) if f]
+        if len(frases) > 4 or any(len(f) > MAX_FRASE for f in frases):
+            raise Conflicto(f"En frases_video van de 2 a 4 frases de hasta {MAX_FRASE} letras.")
         with self.a.tx() as cx:
             t = self._abrir(cx, rol, tarea_id)
             if not t:
@@ -317,10 +421,11 @@ class Cola:
                     nota="Corregido por pedido del crítico")
             # El precio lo compara el código, no una IA. Si está mal, no se guarda nada y el agente corrige.
             v = self.a._version(cx, id, version)
-            problemas = precios.revisar(v["texto"], v["productos"], self.a._dia(None), True).problemas
+            problemas = precios.revisar("\n".join([v["texto"], *frases]), v["productos"], self.a._dia(None), True).problemas
             if problemas:
                 raise Conflicto("No se guardó. " + " ".join(problemas))
-            self._cerrar(cx, t, rol, " ".join(texto.split())[:90], id, encargo_imagen=encargo_imagen)
+            self._cerrar(cx, t, rol, " ".join(texto.split())[:90], id, encargo_imagen=encargo_imagen,
+                         frases_video=frases)
             if fila is None:
                 self._crear(cx, t["dia"], "imagen", t["pagina"], 0, id, version, encargo_imagen=encargo_imagen)
             else:
@@ -367,6 +472,42 @@ class Cola:
                         t["borrador_id"], t["version"], **entrada)
         return "Entregado. Vuelve a corrección."
 
+    def entregar_video(self, rol: str, tarea_id: int, sha: str) -> str:
+        with self.a.tx() as cx:
+            t = self._abrir(cx, rol, tarea_id)
+            if not t:
+                return "Ya estaba entregada."
+            if not self._vigente(cx, t):
+                return "Ya no hacía falta: la publicación cambió."
+            e = json.loads(t["entrada"])
+            v = self.a._version(cx, e["origen"], e["de_version"])
+            id = self.a._crear_borrador(
+                cx, v["texto"], v["pagina"], nombre(rol), v["fotos"][:1], [p["id"] for p in v["productos"]],
+                video={"sha": sha, "frases": e["frases"]}, nota=f"Video hecho con la publicación {e['origen']}")
+            self._cerrar(cx, t, rol, "Video listo", id)
+        return f"Entregado: borrador {id}. Ahora decide una persona."
+
+    def entregar_aprendizajes(self, rol: str, tarea_id: int, aprendizajes: list[dict]) -> str:
+        """Reemplaza los del analista. Los que escribió una persona no se tocan."""
+        if len(aprendizajes) > 5:
+            raise Conflicto("Máximo 5: dejá solo los que tengan mejores pruebas.")
+        with self.a.tx() as cx:
+            t = self._abrir(cx, rol, tarea_id)
+            if not t:
+                return "Ya estaba entregada."
+            vistos = {x["borrador"] for x in self._decisiones(cx)} | {x["borrador"] for x in self._medidas(cx)}
+            for x in aprendizajes:
+                pruebas = set(x["evidencia"])
+                if len(pruebas) < 2 or not pruebas <= vistos:
+                    raise Conflicto("Cada aprendizaje necesita al menos 2 borradores distintos de los que recibiste.")
+            cx.execute("DELETE FROM aprendizajes WHERE de_persona=0")
+            cx.executemany("INSERT INTO aprendizajes (texto, pagina, autor, de_persona, evidencia, creado) "
+                           "VALUES (?,?,?,0,?,?)", [(" ".join(x["texto"].split())[:300], x["pagina"], nombre(rol),
+                                                     _json(sorted(set(x["evidencia"]))), self.a.ahora())
+                                                    for x in aprendizajes])
+            self._cerrar(cx, t, rol, f"{len(aprendizajes)} aprendizajes", cantidad=len(aprendizajes))
+        return "Entregado. El redactor ya los tiene en cuenta."
+
     @staticmethod
     def _ultimo_encargo(cx, borrador_id: int) -> str:
         f = cx.execute("SELECT entrada FROM tareas WHERE borrador_id=? AND tipo='imagen' ORDER BY id LIMIT 1",
@@ -376,7 +517,7 @@ class Cola:
     # -- para el panel ---------------------------------------------------------------------
 
     def reintentar(self, tarea_id: int, usuario: str) -> None:
-        """Solo cuando la cadena se cortó: el redactor no hizo el borrador."""
+        """Solo lo que se cortó sin dejar nada: el texto, el video o el análisis."""
         with self.a.tx() as cx:
             t = cx.execute("SELECT * FROM tareas WHERE id=?", (tarea_id,)).fetchone()
             if not t or not se_puede_reintentar(t, self.hoy()):
@@ -398,7 +539,8 @@ class Cola:
 
 
 def se_puede_reintentar(t, hoy: str) -> bool:
-    return (t["tipo"], t["estado"], t["dia"]) == ("escribir", "fallida", hoy) and t["borrador_id"] is None
+    return t["tipo"] in ("escribir", "video", "analizar") and t["estado"] == "fallida" and t["dia"] == hoy \
+        and t["borrador_id"] is None
 
 
 def _producto(p) -> dict:
