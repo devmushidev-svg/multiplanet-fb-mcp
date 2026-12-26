@@ -266,7 +266,7 @@ class Oficina {
       ["6:10 a. m.", "Del texto sale la imagen.", "dia", { redactor: ["hecho", "Texto listo"], imagenes: ["trabaja", "Pintando"] }, 0, 5200],
       ["6:50 a. m.", "El crítico busca errores.", "dia", { imagenes: ["hecho", "Imagen lista"], critico: ["trabaja", "Revisando"] }, 0, 4600],
       ["7:00 a. m.", "Encontró una falta: la devuelve.", "dia", { critico: ["falla", "«glovos» lleva b"], redactor: ["trabaja", "Corrigiendo"] }, 0, 4200],
-      ["7:15 a. m.", "Corregido. Ahora sí pasa, y de ahí sale el video.", "dia", { redactor: ["hecho", "Corregido"], critico: ["hecho", "Aprobado por mí"], video: ["trabaja", "Armando el video"] }, 1, 5200],
+      ["7:15 a. m.", "Corregido. Ahora sí pasa, y de ahí sale el video.", "dia", { redactor: ["hecho", "Corregido"], critico: ["hecho", "Sin errores"], video: ["trabaja", "Armando el video"] }, 1, 5200],
       ["7:40 a. m.", "Todo te espera en tu escritorio. Vos decidís qué sale.", "dia", { video: ["hecho", "Video listo"] }, 3, 5200],
     ];
     for (const [h, texto, luz, c, b, ms] of pasos) { if (!this.simulando) break; cambia(h, texto, luz, c, b); for (let i = 0; i < ms / 100 && this.simulando; i++) await new Promise((r) => setTimeout(r, 100)); }

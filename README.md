@@ -4,6 +4,8 @@ Servidor MCP propio para publicar y programar posts en la página de Facebook de
 Multiplanet Tocoa desde **ChatGPT** (o cualquier cliente MCP remoto). Usa la Graph API
 oficial de Meta: sin límite de posts al mes y sin pagar herramientas de terceros.
 
+Para entender todo el sistema en dos minutos (o pegárselo a una IA): [COMO-FUNCIONA.md](COMO-FUNCIONA.md).
+
 ## Herramientas
 
 Dos páginas: `tocoa` (por defecto) y `floristeria`. Las herramientas de publicar y listar aceptan `pagina`; el modelo elige `floristeria` si el usuario lo pide o el contenido es floral. Reprogramar/borrar deducen la página por el ID del post. Solo publica cuando el usuario lo pide de forma explícita.
