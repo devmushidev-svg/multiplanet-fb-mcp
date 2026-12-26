@@ -33,6 +33,7 @@ _TRAZOS = {
     "gente": '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-4 2.5-6 6-6s6 2 6 6M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5'
              'c2 .7 3 2.5 3 5.5"/>',
     "agentes": '<rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 8V4M9 13h.01M15 13h.01M2.5 12v3M21.5 12v3"/>',
+    "chats": '<path d="M12 4.5a8 7.5 0 0 0-6.6 11.7L4.5 20l4-1.1A8 7.5 0 1 0 12 4.5zM8.5 12h.01M12 12h.01M15.5 12h.01"/>',
     "actividad": '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
     "productos": '<path d="M4 4h8l8 8-8 8-8-8z"/><path d="M8.5 8.5h.01"/>',
     # tipos de pedido
@@ -98,6 +99,16 @@ def vacio(titulo: str, *sigue, dibujo: str = "bien") -> Html:
     return h("div", _dibujo(dibujo), h("p", titulo), sigue and h("div", *sigue), class_="vacio")
 
 
+_PARTES = {  # pestañas dentro de una sección: (clave, nombre, ruta, clase)
+    "publicaciones": (("publicaciones", "Lista", "/panel/borradores", ""), ("calendario", "Calendario", "/panel/calendario", ""),
+                      ("resultados", "Resultados", "/panel/resultados", "")),
+    "pedidos": (("pedidos", "Pedidos", "/panel/pedidos", ""), ("chats", "Chats", "/panel/chats", "")),
+    "chats": (("pedidos", "Pedidos", "/panel/pedidos", "solo-celular"), ("chats", "Chats", "/panel/chats", ""),
+              ("aprendido", "Aprendido", "/panel/chats/aprendido", ""), ("conexion", "Conexión", "/panel/chats/conexion", "")),
+}
+_DENTRO = {"calendario": "publicaciones", "resultados": "publicaciones", "aprendido": "chats", "conexion": "chats"}
+
+
 class Marco:
     """`con_publicaciones` es False en modo real, donde por ahora solo funcionan los pedidos."""
 
@@ -117,11 +128,12 @@ class Marco:
         """(clave, nombre, ruta, clase). En el celular caben cuatro y el botón «+»; en la compu se ven todas."""
         if self._todo(sesion):
             return [("hoy", "Hoy", "/panel", ""), ("pedidos", "Pedidos", "/panel/pedidos", ""),
-                    ("publicaciones", "Publicaciones", "/panel/borradores", ""),
+                    ("chats", "Chats", "/panel/chats", "solo-compu"), ("publicaciones", "Publicaciones", "/panel/borradores", ""),
                     ("calendario", "Calendario", "/panel/calendario", "solo-compu"),
                     ("resultados", "Resultados", "/panel/resultados", "solo-compu"),
                     ("agentes", "Agentes", "/panel/agentes", "")]
-        return [("pedidos", "Pedidos", "/panel/pedidos", ""), ("calcular", "Calcular", "/panel/calcular", "")]
+        return [("pedidos", "Pedidos", "/panel/pedidos", ""), ("calcular", "Calcular", "/panel/calcular", ""),
+                *([("chats", "Chats", "/panel/chats", "solo-compu")] if sesion["dueno"] else [])]
 
     def _crear(self, sesion: dict) -> Html:
         cosas = [("detalle", "Anotar pedido", "/panel/pedidos/nuevo")]
@@ -150,12 +162,13 @@ class Marco:
                guiones: tuple = ()) -> Html:
         """El cielo arriba (título, `sobre`, `junto` y un `adorno` en 3D) y la hoja blanca con el trabajo.
         `cielo` reemplaza todo lo de arriba. `barra`: los botones de decisión, fijos abajo en el celular."""
-        numeros, todo = self.avisos(), self._todo(sesion)
+        numeros, todo, grupo = self.avisos(), self._todo(sesion), _DENTRO.get(seccion, seccion)
         enlaces = [h("a", icono({"publicaciones": "publicar"}.get(clave, clave)), h("span", nombre),
                      numeros.get(clave, 0) > 0 and h("b", numeros[clave], class_="globo"), href=ruta, class_=c or None,
-                     aria_current="page" if clave == seccion else None,
-                     # en el celular, calendario y resultados viven dentro de Publicaciones
-                     data_dentro=clave == "publicaciones" and seccion in ("calendario", "resultados"))
+                     aria_current="page" if clave == seccion or (clave == "chats" and grupo == "chats") else None,
+                     # en el celular hay menos secciones: calendario y resultados viven en Publicaciones, y los chats en Pedidos
+                     data_dentro=clave == "publicaciones" and seccion in ("calendario", "resultados") or
+                     clave == "pedidos" and grupo == "chats")
                    for clave, nombre, ruta, c in self._secciones(sesion)]
         enlaces.insert(2 if todo else 1, self._crear(sesion))
         arriba = h("header",
@@ -166,10 +179,10 @@ class Marco:
                    h("a", h("span", sesion["usuario"][:1].upper(), class_="inicial"), h("span", "Ajustes", class_="dice"),
                      href="/panel/ajustes", class_="ajustes", aria_label=f"Ajustes de {sesion['usuario']}",
                      aria_current="page" if seccion == "ajustes" else None), class_="arriba")
-        partes = seccion in ("publicaciones", "calendario", "resultados") and not volver and not barra and h(
-            "nav", (h("a", n, href=r, aria_current="true" if c == seccion else None) for c, n, r in (
-                ("publicaciones", "Lista", "/panel/borradores"), ("calendario", "Calendario", "/panel/calendario"),
-                ("resultados", "Resultados", "/panel/resultados"))), class_="partes", aria_label="Publicaciones")
+        partes = grupo in _PARTES and (grupo != "pedidos" or sesion["dueno"]) and not volver and not barra and h(
+            "nav", (h("a", n, numeros.get(c, 0) > 0 and c != seccion and grupo == "pedidos" and h("b", numeros[c], class_="cuantos"), href=r,
+                      class_=k or None, aria_current="true" if c == seccion else None) for c, n, r, k in _PARTES[grupo]),
+            class_=f"partes p-{grupo}", aria_label="Dentro de esta sección")
         return documento(titulo, [
             arriba, h("nav", enlaces, class_="tabs", aria_label="Secciones"),
             h("main",

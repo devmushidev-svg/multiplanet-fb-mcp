@@ -36,8 +36,8 @@ MAX_VIDEO = 40 * 1024 * 1024
 ARREPENTIRSE = timedelta(minutes=1)  # lo aprobado «para ahora» espera esto, por si fue un error
 ATRASO_MAXIMO = timedelta(hours=2)  # más tarde que esto, una persona vuelve a decidir
 
-# Cada elemento es una versión del esquema (PRAGMA user_version). Para sumar, por ejemplo,
-# conversaciones de WhatsApp: agregar otro elemento al final; nunca editar los anteriores.
+# Cada elemento es una versión del esquema (PRAGMA user_version). Para cambiar algo se agrega otro
+# al final; nunca se editan los anteriores.
 MIGRACIONES = ["""
 CREATE TABLE productos (
     id INTEGER PRIMARY KEY, nombre TEXT NOT NULL,
@@ -198,7 +198,7 @@ def ruta_foto(carpeta: Path, sha: str, chica: bool = False) -> Path:
     return carpeta / f"{sha}{'-m' if chica else ''}.jpg"
 
 
-def escribir_foto(datos: bytes, carpeta: Path) -> tuple[str, int, int]:
+def escribir_foto(datos: bytes, carpeta: Path, lado: int = 2048) -> tuple[str, int, int]:
     """Guarda la foto (y una miniatura) como JPEG sin GPS, con nombre según su contenido."""
     # La VM le da poca memoria al servicio: se decodifica ya reducido, sin copias y de a una foto.
     try:
@@ -206,11 +206,11 @@ def escribir_foto(datos: bytes, carpeta: Path) -> tuple[str, int, int]:
             tope = MAX_PIXELES if im.format == "JPEG" else MAX_PIXELES // 3
             if im.width * im.height > tope:
                 raise Conflicto(f"La foto es demasiado grande (máximo {tope // 10**6} megapíxeles).")
-            escala = min(1, 2048 / max(im.size))
+            escala = min(1, lado / max(im.size))
             im.draft("RGB", (int(im.width * escala), int(im.height * escala)))
             if im.mode == "P":
                 im = im.convert("RGBA")
-            im.thumbnail((2048, 2048))
+            im.thumbnail((lado, lado))
             ImageOps.exif_transpose(im, in_place=True)
             if im.mode in ("RGBA", "LA"):  # lo transparente queda blanco, no negro
                 im = im.convert("RGBA")

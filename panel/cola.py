@@ -17,7 +17,9 @@ from datetime import date, time, timedelta
 from urllib.parse import urlsplit, urlunsplit
 
 from . import precios
-from .datos import PAGINAS, Almacen, Conflicto, desde_iso, iso
+from .chats import CLASES, Chats
+from .datos import DIAS_LARGOS, PAGINAS, Almacen, Conflicto, desde_iso, iso
+from .pedidos import TIPOS
 
 ROLES = {  # rol: (nombre, tipo de tarea, qué hace)
     "investigador": ("Investigador", "investigar", "Busca ideas y tendencias, con enlace y cita."),
@@ -26,10 +28,11 @@ ROLES = {  # rol: (nombre, tipo de tarea, qué hace)
     "critico": ("Crítico", "criticar", "Busca errores antes de que te llegue a vos."),
     "video": ("Video", "video", "Arma un video corto con la foto y el texto ya revisados. Es un programa, no una IA."),
     "analista": ("Analista", "analizar", "Los lunes mira qué aprobaste, corregiste y rechazaste, y saca reglas."),
+    "atencion": ("Atención", "atender", "Lee los chats de WhatsApp: encuentra pedidos y qué se puede mejorar. No contesta."),
 }
-OPCIONALES = ("video", "analista")  # sin dirección no se les crea trabajo; el resto sigue igual
+OPCIONALES = ("video", "analista", "atencion")  # sin dirección no se les crea trabajo; el resto sigue igual
 NOMBRE_TIPO = {"investigar": "Investigar", "escribir": "Escribir", "imagen": "Hacer imagen", "criticar": "Revisar",
-               "video": "Hacer video", "analizar": "Sacar aprendizajes"}
+               "video": "Hacer video", "analizar": "Sacar aprendizajes", "atender": "Leer chats"}
 ROL_DE = {tipo: rol for rol, (_, tipo, _) in ROLES.items()}
 DESDE, HASTA = time(4, 50), time(18, 0)   # a qué horas (Honduras) se crean las tareas del día
 RESERVA = timedelta(minutes=45)           # tiempo para entregar una tarea tomada
@@ -38,13 +41,15 @@ ESPERA_VIDEO = timedelta(hours=8)         # su programa pasa pocas veces al día
 MAX_INTENTOS = 2
 MAX_VUELTAS = 2                           # correcciones pedidas por el crítico; después decide la persona
 MEMORIA = timedelta(days=90)
+MAX_LECTURAS = 20                         # tandas de chats al día
 MAX_FRASE = 60                            # lo que se alcanza a leer en unos segundos de video
 DECISIONES_MINIMAS = 8                    # con menos, cualquier «aprendizaje» es casualidad
 MIRAR = timedelta(days=28)
 
 
 def nombre(rol: str) -> str:
-    return {"imagenes": "Agente de imágenes", "video": "Agente de video"}.get(rol) or f"Agente {ROLES[rol][0].lower()}"
+    return {"imagenes": "Agente de imágenes", "video": "Agente de video",
+            "atencion": "Agente de atención"}.get(rol) or f"Agente {ROLES[rol][0].lower()}"
 
 
 def limpiar_url(url: str) -> str:
@@ -62,8 +67,8 @@ def limpiar_url(url: str) -> str:
 
 
 class Cola:
-    def __init__(self, almacen: Almacen):
-        self.a = almacen
+    def __init__(self, almacen: Almacen, chats: Chats | None = None):
+        self.a, self.chats = almacen, chats
 
     # -- direcciones de los agentes --------------------------------------------------------
 
@@ -231,6 +236,8 @@ class Cola:
     def tomar(self, rol: str) -> dict | None:
         """La próxima tarea de ese agente. Si ya tenía una sin entregar, le devuelve la misma."""
         tipo = ROLES[rol][1]
+        if tipo == "atender":
+            self._crear_lectura()
         with self.a.tx() as cx:
             cx.execute("UPDATE direcciones SET visto=? WHERE rol=?", (self.a.ahora(), rol))
             for t in cx.execute("SELECT * FROM tareas WHERE tipo=? AND estado IN ('reservada','lista') AND limite>? "
@@ -243,6 +250,22 @@ class Cola:
                 return self._encargo(cx, t)
         return None
 
+    def _crear_lectura(self) -> None:
+        """Los chats no esperan al trabajo diario: hay tarea cuando el agente llega y hay algo sin leer."""
+        lote = self.chats.armar_lectura() if self.chats else []
+        with self.a.tx() as cx:
+            if lote and not cx.execute("SELECT 1 FROM tareas WHERE tipo='atender' AND estado IN ('lista','reservada')").fetchone():
+                parte = cx.execute("SELECT count(*) FROM tareas WHERE tipo='atender' AND dia=?", (self.hoy(),)).fetchone()[0]
+                if parte < MAX_LECTURAS:
+                    self._crear(cx, self.hoy(), "atender", None, parte, lote=lote)
+
+    def _encargo_chats(self, lote: list[dict]) -> dict:
+        ahora = self.a.reloj().astimezone(self.a.tz)
+        lectura = self.chats.lectura(lote)
+        return {"hoy": f"{DIAS_LARGOS[ahora.weekday()]} {ahora:%Y-%m-%d, %H:%M}",
+                "datos_por_tipo_de_pedido": {k: {c.clave: c.nombre for c in v[2]} for k, v in TIPOS.items()},
+                "clases_de_idea": CLASES, "chats": lectura["chats"], "fotos_chats": lectura["fotos"], **self.chats.ideas_para_agente()}
+
     def _encargo(self, cx, t) -> dict:
         """Todo lo que el agente necesita saber, leído en el momento."""
         d = {"tarea_id": t["id"], "tipo": t["tipo"], "dia": t["dia"]}
@@ -252,6 +275,8 @@ class Cola:
         if t["tipo"] == "analizar":
             return d | {"paginas": PAGINAS, "decisiones": self._decisiones(cx), "resultados": self._medidas(cx),
                         "en_facebook": {p: self._en_facebook(cx, p) for p in PAGINAS}, "aprendizajes_actuales": self._reglas(None)}
+        if t["tipo"] == "atender":
+            return d | self._encargo_chats(entrada["lote"])
         if t["tipo"] == "video":
             v = self.a._version(cx, entrada["origen"], entrada["de_version"])
             return d | {"pagina": t["pagina"], "nombre_pagina": PAGINAS[t["pagina"]], "frases": entrada["frases"],
@@ -270,6 +295,7 @@ class Cola:
                 (t["pagina"], t["borrador_id"]))]
             d["aprendizajes"] = self._reglas(t["pagina"])
             d["en_facebook"] = self._en_facebook(cx, t["pagina"])
+            d["por_whatsapp"] = self.chats.para_redactor() if self.chats else {}
             d["rechazos_recientes"] = [f[0] for f in cx.execute(
                 "SELECT a.motivo FROM aprobaciones a JOIN borrador_versiones v ON v.borrador_id=a.borrador_id AND "
                 "v.version=a.version WHERE a.decision='rechazado' AND a.motivo<>'' AND v.pagina=? "
@@ -410,6 +436,16 @@ class Cola:
             if t["dia"] == self.hoy():
                 self._crear_escribir(cx, t["dia"])
         return f"Entregado: {nuevos} nuevos, {repetidos} repetidos que no se guardaron."
+
+    def entregar_lectura(self, rol: str, tarea_id: int, chats: list[dict], ideas: list[dict]) -> str:
+        with self.a.tx() as cx:
+            t = self._abrir(cx, rol, tarea_id)
+            if not t:
+                return "Ya estaba entregada."
+            # Van en dos bases: primero se guarda la lectura, que repetida no hace nada, y después se cierra la tarea.
+            r = self.chats.guardar_lectura(t["id"], json.loads(t["entrada"])["lote"], chats, ideas)
+            self._cerrar(cx, t, rol, f"{len(chats)} chats leídos")
+        return r
 
     def entregar_texto(self, rol: str, tarea_id: int, texto: str, encargo_imagen: str, productos: list[int],
                        frases_video: list[str] = ()) -> str:

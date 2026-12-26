@@ -156,6 +156,11 @@ class VistasPedidos:
         return self.m.pagina(
             "pedidos", "Anotar pedido",
             h("form", csrf(sesion), h("input", type="hidden", name="llave", value=llave),
+              oculto(**{k: v[k] for k in ("chat", "propuesta") if v.get(k)}),
+              v.get("fotos_chat") and h("fieldset", h("legend", "Fotos del chat que van con el pedido"), h("div", (
+                  h("label", h("input", type="checkbox", name="foto_chat", value=s, checked=True),
+                    h("span", h("img", src=f"/panel/chats/foto/{s}?m=1", alt=f"Foto {i} del chat"))) for i, s in enumerate(v["fotos_chat"], 1)),
+                  class_="elegir-fotos")),
               h("fieldset", h("legend", "¿Qué es?"), self._opciones("tipo", tipos, g("tipo"), True, True)),
               h("label", "¿Qué quiere?", h("textarea", g("detalle"), name="detalle", rows=3, maxlength=2000,
                                            placeholder="Pegá aquí lo que escribió")),
@@ -185,7 +190,8 @@ class VistasPedidos:
                 h("p", "Si falta algo, te digo qué preguntarle.", class_="tenue"), class_="pie-form"),
               method="post", enctype="multipart/form-data", action="/panel/pedidos/nuevo", class_="ficha pedido",
               data_una_vez=True),
-            sesion=sesion, aviso=aviso, volver="/panel/pedidos", clase="angosta", adorno="papeleria")
+            sesion=sesion, aviso=aviso, volver=f"/panel/chats/{v['chat']}" if v.get("fotos_chat") is not None else "/panel/pedidos",
+            clase="angosta", adorno="papeleria")
 
     def editar(self, sesion, p: dict, aviso=None, precio: str | None = None) -> Html:
         g = lambda k: str(p.get(k) or "")  # noqa: E731
@@ -413,6 +419,7 @@ class VistasPedidos:
                    todo and ("productos", "Productos y precios", "De aquí salen los precios que se publican", "/panel/productos"),
                    ("calcular", "Calcular impresión", "Contar páginas y cobrar bien" + (". Tus tarifas" if dueno else ""),
                     "/panel/calcular"),
+                   dueno and ("chats", "WhatsApp", "Conectar las líneas y ver los chats", "/panel/chats/conexion"),
                    dueno and ("otro", "Equipo", "Quién puede entrar a los pedidos", "/panel/equipo"),
                    dueno and ("resultados", "Cómo van los pedidos", "Atrasos y qué piden más", "/panel/pedidos/numeros"),
                    todo and ("actividad", "Actividad", "Todo lo que hicieron los agentes y vos", "/panel/actividad")]

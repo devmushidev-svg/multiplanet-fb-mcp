@@ -13,6 +13,7 @@ from . import paginas
 from .datos import Conflicto, NoExiste
 from .pedidos import METODOS, TIPOS, Pedidos
 from .precios import a_centavos
+from .vistas_chats import VistasChats
 from .vistas_pedidos import VistasPedidos
 from .web import Sitio, ir, pagina, subir
 
@@ -37,7 +38,7 @@ def dinero(crudo, vacio: bool = True) -> int | None:
     return a_centavos(s)
 
 
-def registrar(sitio: Sitio, pedidos: Pedidos) -> None:
+def registrar(sitio: Sitio, pedidos: Pedidos, ver_chats: VistasChats | None = None) -> None:
     ruta, ver = sitio.ruta, VistasPedidos(pedidos, sitio.vista)
 
     def aviso_de(request: Request):
@@ -57,6 +58,17 @@ def registrar(sitio: Sitio, pedidos: Pedidos) -> None:
             raise Conflicto(falta)
         return int(v)
 
+    def del_chat(sesion, v) -> tuple[dict, str]:
+        """Si el pedido sale de un chat: lo que ya se sabe y la llave que evita anotarlo dos veces."""
+        def id(clave):
+            x = str(v.get(clave) or "")
+            return int(x) if re.fullmatch(r"\d{1,9}", x) else None
+        if not ver_chats or not sesion["dueno"] or not (id("chat") or id("propuesta")):
+            return {}, secrets.token_urlsafe(16)
+        p = ver_chats.c.propuesta(id("propuesta")) if id("propuesta") else None
+        return (ver_chats.prellenar(ver_chats.c.chat(p["chat_id"] if p else id("chat")), p),
+                f"propuesta-{p['id']}-{p['creado'].translate(str.maketrans('', '', ':-.+TZ'))}"[:60] if p else secrets.token_urlsafe(16))
+
     # -- lista y ficha ---------------------------------------------------------------------
 
     @ruta("/panel/pedidos", ["GET"], equipo=True)
@@ -67,16 +79,22 @@ def registrar(sitio: Sitio, pedidos: Pedidos) -> None:
     @ruta("/panel/pedidos/nuevo", ["GET", "POST"], equipo=True)
     async def pedido_nuevo(request: Request, sesion, form=None):
         if form is None:
-            return pagina(ver.nuevo(sesion, dict(request.query_params), secrets.token_urlsafe(16)))
+            sabe, llave = del_chat(sesion, request.query_params)
+            return pagina(ver.nuevo(sesion, dict(request.query_params) | sabe, llave))
         c = campos_de(form)
-        llave = str(form.get("llave", ""))
+        llave, sabe = str(form.get("llave", "")), del_chat(sesion, form)[0]
         try:
             c["dia"], c["hora"] = ver.cuando_de(form)
             c["precio_centavos"] = dinero(form.get("precio"))
             fotos = await subir(form.getlist("fotos"), lambda b: b)
             id = pedidos.crear(c, sesion["usuario"], llave)
         except Conflicto as e:
-            return pagina(ver.nuevo(sesion, dict(form), llave, ("error", str(e))), 409)
+            return pagina(ver.nuevo(sesion, dict(form) | {k: sabe[k] for k in ("fotos_chat", "chat", "propuesta") if k in sabe}, llave,
+                                    ("error", str(e))), 409)
+        if sabe:
+            fotos += [ver_chats.c.ruta_foto(s).read_bytes() for s in sabe["fotos_chat"] if s in form.getlist("foto_chat")]
+            if "propuesta" in sabe:
+                ver_chats.c.cerrar_propuesta(sabe["propuesta"], "anotada", id)
         try:
             for f in fotos:
                 await asyncio.to_thread(pedidos.agregar_foto, id, f, "referencia", sesion["usuario"])

@@ -304,7 +304,7 @@ def test_en_modo_real_solo_hay_pedidos(tmp_path):
     assert r["panel"] is True and r["tools"] == sorted(ANTES) and not r["instrucciones"]
     rutas = {x for x in r["rutas"] if x.startswith(("/panel", "/agente"))}
     assert "/panel/pedidos" in rutas and not any(re.search("borrador|revisar|agente|producto|video|calendario", x) for x in rutas)
-    assert [x.name for x in tmp_path.glob("*.db")] == ["pedidos.db"]
+    assert sorted(x.name for x in tmp_path.glob("*.db")) == ["chats.db", "pedidos.db"]
 
 
 def test_panel_encendido(tmp_path):

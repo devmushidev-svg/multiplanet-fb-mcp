@@ -26,6 +26,7 @@ import os
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from panel import demo
+from panel.chats import Chats
 from panel.cola import Cola
 from panel.datos import Almacen
 from panel.pedidos import Pedidos
@@ -34,6 +35,7 @@ almacen = Almacen(carpeta, tz, True)
 demo.cargar(almacen)
 demo.cargar_dia(Cola(almacen))
 demo.cargar_pedidos(Pedidos(carpeta, tz))
+demo.cargar_chats(Chats(carpeta, tz))
 PY
 printf '\n  Abrí:        %s\n  Usuario:     prueba\n  Contraseña:  %s\n\n  Se apaga con Ctrl+C.\n\n' "$ENLACE" "$CLAVE"
 exec venv/bin/python server.py > "$DATA_DIR/servidor.log" 2>&1

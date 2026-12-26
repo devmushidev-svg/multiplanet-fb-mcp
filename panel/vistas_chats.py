@@ -1,0 +1,269 @@
+"""Las pantallas de los chats de WhatsApp. Solo del dueño. Muestran y ordenan: ninguna le escribe a un cliente."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from .chats import CLASES, NOMBRE_TIPO, TEMAS, Chats
+from .datos import desde_iso, hora_12
+from .html import Html, h
+from .marco import Marco, csrf, dibujo, icono, nota, oculto, vacio
+from .pedidos import TIPOS, mostrar_telefono
+
+TONOS = 6
+
+
+def _espera(minutos: float) -> str:
+    if minutos < 60:
+        return f"{max(1, round(minutos))} min"
+    if minutos < 60 * 24:
+        return f"{int(minutos // 60)} h"
+    dias = int(minutos // 1440)
+    return "1 día" if dias == 1 else f"{dias} días"
+
+
+class VistasChats:
+    def __init__(self, chats: Chats, marco: Marco, con_agente: bool):
+        self.c, self.m, self.con_agente = chats, marco, con_agente
+
+    # -- piezas ----------------------------------------------------------------------------
+
+    @staticmethod
+    def _cara(c: dict) -> Html:
+        inicial = next((x for x in c["nombre"] if x.isalnum()), "")
+        return h("span", inicial.upper() or icono("gente"), class_=f"cara tono-{c['id'] % TONOS}", aria_hidden="true")
+
+    def _linea(self, c: dict) -> str:
+        """Tigo o Claro, solo si hay más de una."""
+        return (c["linea_nombre"] or mostrar_telefono(c["linea_telefono"])) if len(self.c.lineas()) > 1 else ""
+
+    @staticmethod
+    def _vista_previa(c: dict) -> str:
+        if c["borrado"]:
+            return "Mensaje borrado"
+        texto = " ".join(c["texto"].split())
+        return ("Vos: " if c["mio"] else "") + (texto if c["tipo"] == "text" else ": ".join(filter(None, (NOMBRE_TIPO.get(c["tipo"], "Mensaje"), texto))))
+
+    def fila(self, c: dict, esperando: bool = False) -> Html:
+        minutos = (self.c.reloj() - desde_iso(c["cuando"])).total_seconds() / 60
+        linea = self._linea(c)
+        return h("a", self._cara(c),
+                 h("div", h("b", c["titulo"]), h("p", self._vista_previa(c), class_="previa"), linea and h("small", linea)),
+                 h("span", f"Hace {_espera(minutos)}", class_="et tarde" if minutos >= 60 else "et falta") if esperando else
+                 h("small", self._cuando(c["cuando"])),
+                 href=f"/panel/chats/{c['id']}", class_="fila-chat" + (" espera-respuesta" if esperando else ""))
+
+    def _cuando(self, momento: str) -> str:
+        d = desde_iso(momento).astimezone(self.c.tz)
+        dia = self.m.dia(d)
+        return hora_12(f"{d:%H:%M}") if dia == "hoy" else dia
+
+    def propuesta(self, sesion, p: dict, en_chat: bool = False) -> Html:
+        fotos = self.c.fotos_de(p["chat_id"], p["mensajes"], 1) if p["mensajes"] else []
+        cuando = p["dia"] and self.m.dia(self.c.reloj().astimezone(self.c.tz).replace(
+            year=int(p["dia"][:4]), day=1, month=int(p["dia"][5:7])).replace(day=int(p["dia"][8:])))
+        return h("article",
+                 h("img", src=f"/panel/chats/foto/{fotos[0]}?m=1", alt="Foto que mandó el cliente", loading="lazy", class_="muestra") if fotos
+                 else dibujo(p["tipo"]),
+                 h("div", h("h3", TIPOS[p["tipo"]][0]), h("p", p["detalle"]),
+                   h("p", not en_chat and h("a", p["titulo"], href=f"/panel/chats/{p['chat_id']}", class_="et"),
+                     cuando and h("span", "Para ", cuando + (f", {hora_12(p['hora'])}" if p["hora"] else ""), class_="et falta"), class_="marcas")),
+                 h("div", h("a", "Anotar pedido", href=f"/panel/pedidos/nuevo?propuesta={p['id']}", class_="boton principal"),
+                   h("form", csrf(sesion), oculto(que="descartar", propuesta=p["id"]), h("button", "No es pedido", class_="enlace"),
+                     method="post", action=f"/panel/chats/{p['chat_id']}", data_una_vez=True), class_="botones"),
+                 class_="propuesta")
+
+    def esperando(self, limite: int = 4) -> Html | None:
+        """El aviso para la pantalla de inicio."""
+        filas = self.c.sin_responder()
+        return h("section", h("h2", h("a", "Esperan respuesta en WhatsApp", h("small", len(filas)), href="/panel/chats")),
+                 h("div", (self.fila(c, True) for c in filas[:limite]), class_="filas-chat")) if filas else None
+
+    # -- la lista --------------------------------------------------------------------------
+
+    def lista(self, sesion, q: str = "", aviso=None) -> Html:
+        buscador = h("form", h("input", type="search", name="q", value=q, placeholder="Nombre, teléfono o algo que escribió",
+                               aria_label="Buscar en los chats"), h("button", icono("buscar"), aria_label="Buscar"),
+                     method="get", action="/panel/chats", class_="buscador", role="search")
+        recientes = self.c.recientes(q)
+        if q:
+            cuerpo = [h("p", f"{len(recientes)} con «{q}». ", h("a", "Ver todos", href="/panel/chats"), class_="tenue"),
+                      h("div", map(self.fila, recientes), class_="filas-chat") if recientes else
+                      vacio("No encontré ninguno. Probá con otra palabra.", dibujo="buscar")]
+        elif not recientes:
+            conectado = self.c.conectado()
+            cuerpo = [vacio("Conectado. Todavía no llega ningún mensaje." if conectado else "Todavía no hay ninguna línea conectada.",
+                            h("p", "Los chats viejos pueden tardar unas horas en llegar." if conectado else
+                              "Al conectarla, aquí vas a ver quién espera respuesta, los pedidos que aparecen en los chats y qué podrían mejorar."),
+                            h("a", "Ver la conexión" if conectado else "Conectar WhatsApp", href="/panel/chats/conexion",
+                              class_="boton principal"), dibujo="chats")]
+        else:
+            faltan, pedidos = self.c.sin_responder(), self.c.propuestas()
+            ids = {c["id"] for c in faltan}
+            otros = [c for c in recientes if c["id"] not in ids]
+            cuerpo = [
+                h("section", h("h2", "Esperan respuesta", h("small", len(faltan))),
+                  h("div", (self.fila(c, True) for c in faltan), class_="filas-chat") if faltan else
+                  h("div", dibujo("bien"), h("p", h("b", "Nadie está esperando."), " Ya les contestaron a todos."), class_="calma")),
+                pedidos and h("section", h("h2", "Pedidos que encontré", h("small", len(pedidos))),
+                              h("p", "Revisalos antes de anotarlos: puedo entender mal.", class_="tenue"),
+                              h("div", (self.propuesta(sesion, p) for p in pedidos), class_="propuestas")),
+                otros and h("section", h("h2", "Los demás"), h("div", map(self.fila, otros), class_="filas-chat"))]
+        return self.m.pagina("chats", "Chats", *cuerpo, sesion=sesion, aviso=aviso or self._problema(), adorno="chats", clase="de-chats",
+                             junto=buscador)
+
+    def _problema(self):
+        if falla := self.c.ajuste("falla"):
+            return ("ojo", falla, h("p", h("a", "Ver la conexión", href="/panel/chats/conexion")))
+        caidas = [x["nombre"] or mostrar_telefono(x["telefono"]) or "una línea" for x in self.c.lineas()
+                  if x["estado"] in ("disconnected", "banned", "sin recibir")] if self.c.conectado() else []
+        return ("ojo", f"No están llegando mensajes de {' ni de '.join(caidas)}.",
+                h("p", h("a", "Ver la conexión", href="/panel/chats/conexion"))) if caidas else None
+
+    # -- un chat ---------------------------------------------------------------------------
+
+    def _burbuja(self, m: dict) -> Html:
+        hora = hora_12(f"{desde_iso(m['cuando']).astimezone(self.c.tz):%H:%M}")
+        if m["borrado"]:
+            dentro = h("p", "Borró este mensaje", class_="aparte")
+        else:
+            foto = m["foto"] and h("a", h("img", src=f"/panel/chats/foto/{m['foto']}?m=1", alt="Foto del chat", loading="lazy"),
+                                   href=f"/panel/chats/foto/{m['foto']}", target="_blank")
+            que = NOMBRE_TIPO.get(m["tipo"], "Mensaje")
+            if m["tipo"] == "image" and not foto:
+                que = {"pendiente": "Foto, bajando…", "borrada": "Foto (se borró a los 90 días)"}.get(m["archivo"], "Foto que no se pudo bajar")
+            dentro = [m["anuncio"] and h("p", f"Vino por el anuncio «{m['anuncio']}»", class_="aparte"), foto,
+                      m["tipo"] != "text" and not foto and h("p", que, m["nombre_archivo"] and f": {m['nombre_archivo']}", class_="aparte"),
+                      m["texto"] and h("p", m["texto"])]
+        return h("li", dentro, h("small", hora, bool(m["editado"] and not m["borrado"]) and " · editado"), class_="mio" if m["mio"] else "suyo")
+
+    def chat(self, sesion, c: dict, aviso=None) -> Html:
+        cuerpo, dia = [], None
+        for m in c["mensajes"]:
+            d = desde_iso(m["cuando"]).astimezone(self.c.tz)
+            if d.date() != dia:
+                dia = d.date()
+                cuerpo.append(h("li", h("span", self.m.dia(d).capitalize()), class_="fecha"))
+            cuerpo.append(self._burbuja(m))
+        espera = any(x["id"] == c["id"] for x in self.c.sin_responder())
+        barra = [c["telefono"] and h("a", "Contestar en WhatsApp", href=f"https://wa.me/{c['telefono']}", target="_blank",
+                                     rel="noopener noreferrer", class_="boton principal wa"),
+                 h("a", "Anotar pedido", href=f"/panel/pedidos/nuevo?chat={c['id']}", class_="boton"),
+                 espera and h("form", csrf(sesion), oculto(que="ya"), h("button", "Ya está"), method="post",
+                              action=f"/panel/chats/{c['id']}", data_una_vez=True)]
+        return self.m.pagina(
+            "chats", c["titulo"],
+            c["propuestas"] and h("div", (self.propuesta(sesion, p, True) for p in c["propuestas"]), class_="propuestas"),
+            h("ol", cuerpo, class_="burbujas"), sesion=sesion, aviso=aviso, volver="/panel/chats", clase="angosta un-chat", barra=barra,
+            junto=h("p", " · ".join(filter(None, (mostrar_telefono(c["telefono"]) if c["nombre"] else "", self._linea(c))))))
+
+    # -- lo aprendido ----------------------------------------------------------------------
+
+    def _idea(self, sesion, x: dict) -> Html:
+        def boton(texto, estado, clase=None):
+            return h("form", csrf(sesion), oculto(idea=x["id"], estado=estado), h("button", texto, class_=clase), method="post",
+                     action="/panel/chats/aprendido", data_una_vez=True)
+        n = len(x["chats"])
+        return h("article", h("p", h("span", CLASES[x["clase"]], class_=f"et c-{x['clase']}"), h("small", f"Se vio en {n} {'chat' if n == 1 else 'chats'}"),
+                              class_="marcas"), h("h3", x["titulo"]), h("p", x["detalle"]),
+                 x["respuesta"] and h("div", h("p", x["respuesta"], class_="globo-wa"),
+                                      h("button", "Copiar respuesta", type="button", data_copiar=x["respuesta"], class_="solo-js")),
+                 h("div", x["estado"] == "nueva" and boton("Guardar", "guardada", "principal"),
+                   boton("No sirve" if x["estado"] == "nueva" else "Quitar", "descartada"), class_="botones"), class_="idea")
+
+    def aprendido(self, sesion, aviso=None) -> Html:
+        n, temas = self.c.numeros(), self.c.temas()
+        nuevas, guardadas = self.c.ideas("nueva"), self.c.ideas("guardada")
+        mayor = max((x for _, x in temas), default=1)
+        por_leer = self.c.cuantos_por_leer()
+        falta = por_leer > 0 and (f"{por_leer} chats por leer. " + ("Los lee el agente de atención cuando entra." if self.con_agente else
+                                                                "El agente que los lee funciona con el panel completo."))
+        if not n["mensajes"]:
+            cuerpo = [vacio("Aquí va lo que se aprende de los chats.", h("p", "Primero hay que conectar una línea."),
+                            h("a", "Conectar WhatsApp", href="/panel/chats/conexion", class_="boton principal"), dibujo="regla")]
+        else:
+            cuerpo = [
+                h("dl", h("div", h("dd", _espera(n["respuesta"]) if n["respuesta"] is not None else "—"), h("dt", "tardan normalmente en contestar, de 7 a. m. a 6 p. m.")),
+                  h("div", h("dd", n["clientes"]), h("dt", "clientes escribieron en 30 días")),
+                  h("div", h("dd", self.c.se_enfriaron()), h("dt", "preguntaron y no siguieron")),
+                  h("div", h("dd", n["fotos"]), h("dt", "fotos guardadas")), class_="cifras"),
+                falta and h("p", falta, self.con_agente and h("a", "Ver el agente", href="/panel/agentes#atencion"), class_="tenue"),
+                h("section", h("h2", "Ideas nuevas", h("small", len(nuevas))), h("div", (self._idea(sesion, x) for x in nuevas), class_="ideas"))
+                if nuevas else None,
+                temas and h("section", h("h2", "Qué piden"), h("p", "Clientes distintos en 90 días.", class_="tenue"), h("ul", (
+                    h("li", h("span", TEMAS.get(t, t)), h("meter", str(x), min=0, max=mayor, value=x), h("b", x)) for t, x in temas), class_="barras")),
+                guardadas and h("section", h("h2", "Las que guardaste", h("small", len(guardadas))),
+                                h("div", (self._idea(sesion, x) for x in guardadas), class_="ideas"))]
+        return self.m.pagina("aprendido", "Lo aprendido", *cuerpo, sesion=sesion, aviso=aviso, adorno="regla", clase="de-aprendido")
+
+    # -- la conexión -----------------------------------------------------------------------
+
+    def _estado_linea(self, x: dict) -> tuple[str, str]:
+        if x["estado"] in ("disconnected", "banned", "sin recibir"):
+            return "tarde", {"banned": "WhatsApp bloqueó este número"}.get(x["estado"], "Desconectada: volvé a conectarla en WAIA Connect")
+        if x["historial"] == "llegando":
+            return "haciendo", "Trayendo los chats viejos" + (f" ({x['progreso']} %)" if x["progreso"] else "")
+        return "listo", {"completo": "Recibiendo. Chats viejos completos", "sin permiso": "Recibiendo solo lo nuevo",
+                         "perdido": "Recibiendo. Faltó parte de los chats viejos"}.get(x["historial"], "Recibiendo")
+
+    def conexion(self, sesion, aviso=None) -> Html:
+        conectado, lineas, cuenta = self.c.conectado(), self.c.lineas(), self.c.ajuste("cuenta")
+        sitio = h("a", "waiaconnect.com", href="https://waiaconnect.com", target="_blank", rel="noopener noreferrer")
+
+        def form(que, texto, clase=None, *mas):
+            return h("form", csrf(sesion), oculto(que=que), *mas, h("button", texto, class_=clase), method="post",
+                     action="/panel/chats/conexion", class_="ficha", data_una_vez=True)
+        pasos = h("ol",
+                  h("li", h("b", "Guardá una copia de tus chats"), h("p", "En el celular de esa línea: Ajustes, Chats, Copia de seguridad.")),
+                  h("li", h("b", "Abrí una cuenta en ", sitio), h("p", "Desde la compu, con Chrome. Son 14 días de prueba, sin tarjeta.")),
+                  h("li", h("b", "Conectá una sola línea para empezar"),
+                    h("p", "Tocá «Connect your number» y elegí «Coexistence»: así tu WhatsApp sigue funcionando igual en el celular.")),
+                  h("li", h("b", "Decí que sí al historial"), h("p", "Es una sola oportunidad, y trae hasta 6 meses de chats.")),
+                  h("li", h("b", "Creá una llave (API key) y pegala aquí"), h("p", "Lo demás se arma solo.")), class_="pasos-conexion")
+        pegar = form("conectar", "Cambiar la llave" if conectado else "Conectar", "principal",
+                     h("label", "Llave de WAIA Connect", h("input", type="password", name="llave", required=True, maxlength=300,
+                                                           autocomplete="off", placeholder="wc_live_…"),
+                       h("small", "Se guarda en tu servidor y no se vuelve a mostrar.")))
+        estado = conectado and [
+            h("ul", (h("li", h("span", h("b", x["nombre"] or mostrar_telefono(x["telefono"]) or "Línea"),
+                                h("small", f" {x['chats']} chats")), h("span", dice, class_=f"et {clase}"))
+                     for x in lineas for clase, dice in [self._estado_linea(x)]), class_="tarifas lineas") if lineas else
+            nota("ojo", "La llave sirve, pero en WAIA Connect todavía no hay ningún número conectado."),
+            cuenta and nota("ojo", "La prueba de WAIA Connect ya se venció: puede dejar de llegar lo nuevo." if cuenta == "vencida" else
+                            f"La prueba de WAIA Connect está por terminar{f' ({cuenta} días)' if cuenta != 'por vencer' else ''}.")]
+        return self.m.pagina(
+            "conexion", "Conexión de WhatsApp", estado or [h("section", h("h2", "Cómo se conecta"), pasos), h("section", pegar)],
+            h("section", h("h2", "Quién ve los mensajes"), h("ul",
+              h("li", "En este panel, solo vos. Tu equipo no ve esta parte."),
+              h("li", "Los mensajes pasan por WAIA Connect, la empresa que hace la conexión con WhatsApp."),
+              h("li", "La IA que uses como agente de atención lee los textos y las fotos, incluida la de una cédula si alguien la manda. "
+                      "No le llegan el nombre ni el teléfono del contacto, pero sí lo que el cliente escriba. Los números de 9 cifras o más van tapados."),
+              h("li", "Las fotos se borran a los 90 días y los mensajes al año. De documentos y notas de voz solo queda que llegaron."),
+              h("li", "Desde aquí no sale ningún mensaje. Contestar sigue siendo en tu WhatsApp."), class_="lista-simple")),
+            h("section", h("h2", "Para que WhatsApp no te bloquee"), h("ul",
+              h("li", "Empezá con la línea que menos te dolería perder y esperá unas semanas antes de conectar la otra."),
+              h("li", "No mandés mensajes masivos ni a gente que no te ha escrito."),
+              h("li", "No instalés extensiones que lean WhatsApp Web ni apps como WhatsApp Plus o GB."),
+              h("li", "El riesgo así es bajo, pero no es cero: los bloqueos los decide WhatsApp."), class_="lista-simple")),
+            conectado and h("details", h("summary", "Cambiar la llave"), pegar, class_="mas"),
+            (conectado or lineas) and h(
+                "details", h("summary", "Desconectar o borrar"),
+                conectado and form("desconectar", "Dejar de recibir mensajes"),
+                form("borrar", "Borrar todos los chats de aquí", "peligro",
+                     h("label", h("input", type="checkbox", name="seguro", value="1", required=True),
+                       "Sí, borrar los chats, las fotos y las ideas del panel. En tu WhatsApp no se borra nada.", class_="opcion")),
+                class_="mas"),
+            sesion=sesion, aviso=aviso or (self._problema() if self.c.ajuste("falla") else None), clase="angosta", adorno="ajustes")
+
+    # -- para anotar un pedido -------------------------------------------------------------
+
+    def prellenar(self, chat: dict, p: dict | None) -> dict:
+        """Lo que ya se sabe, puesto en el formulario de pedidos. Una persona lo revisa y lo guarda."""
+        v = {"cliente": chat["nombre"], "telefono": mostrar_telefono(chat["telefono"]) if chat["telefono"] else "", "chat": chat["id"],
+             "fotos_chat": self.c.fotos_de(chat["id"], p["mensajes"] if p else [])}
+        if p:
+            hoy = self.c.reloj().astimezone(self.c.tz).date()
+            cuando = {hoy.isoformat(): "hoy", (hoy + timedelta(days=1)).isoformat(): "manana"}.get(p["dia"], "otro" if p["dia"] else "")
+            v |= {"propuesta": p["id"], "tipo": p["tipo"], "detalle": p["detalle"], "cuando": cuando, "dia": p["dia"], "hora": p["hora"],
+                  **{f"d_{p['tipo']}_{k}": x for k, x in p["datos"].items()}}
+        return v

@@ -12,6 +12,8 @@ export const PUESTOS = {
   investigador: { x: 3.15, z: 1.0, ry: 0 }, redactor: { x: 5.25, z: 1.0, ry: 0 }, imagenes: { x: 7.35, z: 1.0, ry: 0 },
   analista: { x: 1.0, z: 3.15, ry: CUARTO }, video: { x: 1.0, z: 5.25, ry: CUARTO }, critico: { x: 1.0, z: 7.35, ry: CUARTO },
 };
+/** Quien atiende no tiene escritorio: está de pie detrás del mostrador de pedidos. */
+export const DE_PIE = { atencion: { x: 7.5, z: 6.05, ry: 0 } };
 export const BANDEJA = { x: 4.35, z: 5.3 }, MOSTRADOR = { x: 7.3, z: 6.9 };
 
 export function lienzo(w, h, pintar) {

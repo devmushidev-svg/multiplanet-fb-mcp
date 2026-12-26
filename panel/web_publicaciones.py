@@ -16,6 +16,7 @@ from .medidor import Medidor
 from .pedidos import Pedidos
 from .precios import a_centavos
 from .publicador import Publicador
+from .vistas_chats import VistasChats
 from .web import Sitio, ir, pagina, subir
 
 AVISOS = {
@@ -33,8 +34,8 @@ AVISOS = {
 
 
 def registrar(sitio: Sitio, almacen: Almacen, publicador: Publicador, cola: Cola, pedidos: Pedidos,
-              parse_fecha: Callable[[str], datetime], enlace: str, medidor: Medidor | None = None) -> None:
-    ruta, ver = sitio.ruta, vistas.Vistas(almacen, cola, pedidos, sitio.vista)
+              parse_fecha: Callable[[str], datetime], enlace: str, medidor: Medidor | None = None, ver_chats: VistasChats | None = None) -> None:
+    ruta, ver = sitio.ruta, vistas.Vistas(almacen, cola, pedidos, sitio.vista, ver_chats)
 
     def aviso_de(request: Request, sesion=None):
         aviso, de = AVISOS.get(request.query_params.get("ok", "")), request.query_params.get("de", "")

@@ -7,6 +7,7 @@ import secrets
 from datetime import timedelta
 from pathlib import Path
 
+from .chats import Chats
 from .cola import ROLES, Cola
 from .datos import Almacen, iso
 from .pedidos import Pedidos
@@ -113,6 +114,70 @@ def cargar_pedidos(p: Pedidos) -> bool:
     return True
 
 
+def cargar_chats(c: Chats) -> bool:
+    """Chats inventados en dos líneas, ya leídos por el agente, para probar las pantallas (los pide probar.sh)."""
+    if c.lineas():
+        return False
+    ahora, n = c.reloj(), iter(range(1, 10_000))
+    manana = (ahora.astimezone(c.tz).date() + timedelta(days=1)).isoformat()
+    c.poner_linea("ejemplo-1", "50400000001", "Línea Tigo", "connected")
+    c.poner_linea("ejemplo-2", "50400000002", "Línea Claro", "connected")
+
+    def chat(linea: int, quien: int, nombre: str, *mensajes) -> None:
+        """Cada mensaje: (hace cuántos minutos, "c" cliente o "t" tienda, texto o ("foto", tema, texto))."""
+        numero = f"5049999{quien:04d}"
+        for hace, de, que in mensajes:
+            id, propio, foto = f"ejemplo-{next(n)}", f"5040000000{linea}", None if isinstance(que, str) else que
+            m = {"id": id, "timestamp": str(int((ahora - timedelta(minutes=hace)).timestamp())),
+                 **({"from": numero} if de == "c" else {"from": propio, "to": numero}),
+                 **({"type": "image", "image": {"id": id, "caption": foto[2]}} if foto and foto[0] == "foto" else
+                    {"type": foto[0], foto[0]: {"filename": foto[1]}} if foto else {"type": "text", "text": {"body": que}})}
+            c.recibir({"id": f"evt-{id}", "type": "message.received" if de == "c" else "message.echo",
+                       "connection": {"id": f"ejemplo-{linea}"}, "createdAt": iso(ahora),
+                       "data": {"message": m, "contacts": [{"profile": {"name": f"{nombre} (ejemplo)"}}]}})
+            if foto and foto[0] == "foto":
+                c.guardar_foto(c.por_bajar()["id"], _foto(foto[1]))
+
+    dia = 1440
+    chat(1, 1, "Karla", (52, "c", "Buenas, ¿hacen toppers para pastel?"), (49, "t", "Hola, sí hacemos. ¿Para cuándo lo ocupa?"),
+         (44, "c", ("foto", "flores", "Así como este pero que diga Valentina, 6 años")), (43, "c", "Para mañana a las 3 de la tarde"))
+    chat(1, 2, "Oscar", (130, "c", ("document", "tarea-ciencias.pdf")), (129, "c", "Me imprime eso a color, 2 copias, y cuánto sería?"))
+    chat(2, 3, "Daniela", (18, "c", "Hola, tienen arreglos de globos para hoy?"))
+    chat(1, 4, "Don Beto", (300, "c", "Cuánto vale la impresión a color"), (212, "t", "Buenas, ¿tamaño carta?"), (210, "c", "Sí"),
+         (150, "t", "Le mando la lista de precios"), (149, "c", "Ok muchas gracias 🙏"))
+    chat(2, 5, "Lucía", (dia + 400, "c", ("foto", "globos", "Cuánto me sale uno así?")), (dia + 95, "t", "Buenas, ¿para qué fecha sería?"))
+    chat(2, 6, "Ramón", (2 * dia, "c", "¿A qué hora cierran?"), (2 * dia - 75, "t", "A las 6 de la tarde"), (2 * dia - 74, "c", "Gracias"))
+    chat(1, 7, "Iris", (3 * dia, "c", "Hacen currículum?"), (3 * dia - 25, "t", "Sí, me manda sus datos y se lo armamos"),
+         (3 * dia - 20, "c", ("audio", "")), (3 * dia - 5, "t", "Listo, ya puede pasar"))
+    chat(1, 8, "Josué", (4 * dia, "c", "Cuánto cuesta la copia a color"), (4 * dia - 190, "t", "Depende de cuántas, ¿cuántas ocupa?"))
+
+    lote = c.armar_lectura()
+    quien = {x["nombre"].split(" (")[0]: x["id"] for x in c.recientes()}
+    vio = {"Karla": ("topper", "falta_responder"), "Oscar": ("impresion", "falta_responder"), "Daniela": ("globos", "falta_responder"),
+           "Don Beto": ("impresion", "atendido"), "Lucía": ("globos", "se_enfrio"), "Ramón": ("consulta", "atendido"),
+           "Iris": ("documento", "atendido"), "Josué": ("impresion", "se_enfrio")}
+    leidos = [{"chat": quien[x], "tema": tema, "pidio": "Ejemplo de lo que pidió", "estado": estado} for x, (tema, estado) in vio.items()]
+    suyos = {x: [m["id"] for m in c.chat(quien[x])["mensajes"] if not m["mio"]] for x in ("Karla", "Oscar")}
+    leidos[0]["pedido"] = {"tipo": "topper", "detalle": "Topper como el de la foto, que diga Valentina, 6 años", "dia": manana, "hora": "15:00",
+                           "datos": {"nombre": "Valentina", "edad": "6"}, "mensajes": suyos["Karla"]}
+    leidos[1]["pedido"] = {"tipo": "impresion", "detalle": "Tarea de ciencias a color, 2 copias", "datos": {"copias": "2"},
+                           "mensajes": suyos["Oscar"]}
+    ideas = [
+        {"clase": "respuesta", "titulo": "Contestar de una vez cuánto vale la impresión a color",
+         "detalle": "Lo preguntan casi igual y a veces pasan horas sin respuesta. Con este mensaje guardado se contesta en un toque.",
+         "respuesta": "¡Hola! La impresión a color tamaño carta vale [precio]. Mándenos el archivo por aquí y díganos cuántas copias ocupa.",
+         "chats": [quien[x] for x in ("Oscar", "Don Beto", "Josué")]},
+        {"clase": "automatizar", "titulo": "Que WhatsApp conteste solo el horario",
+         "detalle": "La app de WhatsApp Business ya trae un mensaje de bienvenida. Si ahí va el horario, esa pregunta casi desaparece.",
+         "respuesta": "¡Hola! Gracias por escribirnos. Atendemos de [hora] a [hora]. ¿En qué le ayudamos?",
+         "chats": [quien[x] for x in ("Ramón", "Daniela")]},
+        {"clase": "venta", "titulo": "Mostrar los globos con precio desde el principio",
+         "detalle": "Mandan una foto, se les pregunta la fecha y ya no siguen. Una foto propia con «desde [precio]» ayuda a que decidan.",
+         "chats": [quien[x] for x in ("Lucía", "Daniela")]}]
+    c.guardar_lectura(1, lote, leidos, ideas)
+    return True
+
+
 def cargar_dia(cola: Cola) -> bool:
     """Un día de trabajo a medias, para que la oficina se vea viva al probar (lo pide probar.sh). Las direcciones que crea
     no las conoce nadie: ningún agente de verdad puede entrar con ellas."""
@@ -128,7 +193,7 @@ def cargar_dia(cola: Cola) -> bool:
              ("imagen", "floristeria", rosas, "hecha", {}), ("criticar", "floristeria", rosas, "hecha", {"fallas": []}),
              ("escribir", "tocoa", nueva, "hecha", {}), ("imagen", "tocoa", nueva, "reservada", None),
              ("criticar", "tocoa", caja, "reservada", None), ("video", "floristeria", None, "reservada", None),
-             ("analizar", None, None, "lista", None)]
+             ("analizar", None, None, "lista", None), ("atender", None, None, "hecha", {})]
     ahora, limite = a.ahora(), iso(a.reloj() + timedelta(days=1))
     with a.tx() as cx:
         for tipo, pagina, b, estado, salida in pasos:

@@ -111,9 +111,28 @@ reciben las que más y menos gente vio.
 | Calculadora | Cuenta las páginas de un PDF y saca el precio con las tarifas del negocio. El PDF no se guarda |
 | Equipo | Un usuario para cada persona que atiende |
 
-- **WhatsApp:** el botón abre el chat con el mensaje escrito; una persona lo manda. El panel no lee ni contesta mensajes.
+- **WhatsApp:** el botón abre el chat con el mensaje escrito; una persona lo manda. Leer los chats es opcional: ver [Chats de WhatsApp](#chats-de-whatsapp).
 - **El equipo** ve pedidos y calculadora. No ve publicaciones, no aprueba y no cambia tarifas.
 - Las fotos de un pedido se borran a los 60 días.
+
+### Chats de WhatsApp
+
+Solo los ve quien es dueño del panel. Se conectan en **Chats → Conexión** con una llave de [WAIA Connect](https://waiaconnect.com),
+que usa la función oficial de WhatsApp Business para tener la app y una conexión a la vez (*Coexistence*). **No hay ninguna
+función que mande mensajes.** Hasta ahora está probado solo con chats inventados, no con una línea real.
+
+| Pantalla | Qué muestra |
+|---|---|
+| Chats | Quién espera respuesta, los pedidos que encontró el agente y los demás chats |
+| Un chat | Textos y fotos. De ahí se anota el pedido con los datos y las fotos ya puestos |
+| Aprendido | Cuánto tardan en contestar, qué piden, quién preguntó y no siguió, e ideas para guardar o descartar |
+
+- El agente de **Atención** propone pedidos e ideas; una persona los confirma. No recibe el nombre ni el teléfono del contacto,
+  y los números de 9 cifras o más van tapados. Sí ve lo que el cliente escribe y las fotos completas.
+- De documentos y notas de voz queda solo que llegaron. No se leen.
+- Los mensajes se borran al año y las fotos a los 90 días. En **Conexión** se puede borrar todo.
+- Los avisos llegan a `/whatsapp/aviso`: responde 404 si no hay conexión y rechaza lo que no venga firmado.
+- La llave queda en `chats.db`, en el servidor, y no se vuelve a mostrar. No va en variables ni en el repositorio.
 
 ### Publicaciones
 
@@ -122,7 +141,7 @@ reciben las que más y menos gente vio.
 | Hoy | Qué espera una decisión, qué falló, qué sale hoy y cómo van los agentes |
 | Publicaciones | Vista previa como en Facebook. Se aprueba, corrige o rechaza, una tras otra |
 | Calendario | Lo que tiene fecha |
-| Resultados | Alcance y reacciones. Por ahora solo números de ejemplo: falta traerlos de Meta |
+| Resultados | Alcance y reacciones que se leen de Facebook. En modo de prueba son números de ejemplo |
 | Ajustes | Productos (única fuente de precios), agentes, equipo y actividad |
 
 Al aprobar hay un minuto para **deshacer**.
@@ -163,6 +182,7 @@ investigar → escribir (una por página) → hacer imagen → revisar → **Por
 | Crítico | Decir si pasa o qué corregir |
 | Video | Una vez al día, armar con Remotion el video de una de las dos páginas |
 | Analista | Los lunes, proponer reglas según lo que se aprobó, corrigió o rechazó |
+| Atención | Leer los chats nuevos de WhatsApp y proponer pedidos e ideas. No contesta |
 
 En **Agentes** está, para cada uno, el encargo listo para copiar en su tarea programada y la hora sugerida.
 
@@ -210,7 +230,8 @@ Si falta usuario o hash, el panel queda apagado. Cambiar la contraseña cierra l
 intentos fallidos hay que esperar 15 minutos.
 
 Los datos están en `DATA_DIR`: `panel-simulado.db` y `panel-fotos/`. Lo real usa otro archivo (`panel.db`),
-para que nada aprobado en una prueba salga de verdad. Los pedidos van aparte.
+para que nada aprobado en una prueba salga de verdad. Los pedidos (`pedidos.db`) y los chats (`chats.db` y `chats-fotos/`)
+van aparte.
 
 ## Probar sin Facebook (Windows)
 

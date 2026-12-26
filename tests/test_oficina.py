@@ -77,4 +77,4 @@ def test_el_dia_de_ejemplo_no_se_duplica_ni_se_vence(almacen, tmp_path):
     agentes = estado(almacen, cola, Pedidos(tmp_path, almacen.tz, almacen.reloj))["agentes"]
     assert {r: a["estado"] for r, a in agentes.items()} == {
         "investigador": "hecho", "redactor": "hecho", "imagenes": "trabaja", "critico": "trabaja", "video": "trabaja",
-        "analista": "espera"}
+        "analista": "espera", "atencion": "hecho"}

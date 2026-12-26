@@ -16,12 +16,12 @@ p.on("pageerror", (e) => { throw e; });
 await p.setContent("<!doctype html><title>x</title>");
 await p.addScriptTag({ content: await junta("estudio") });
 const cuales = process.argv.slice(2), toca = (g) => !cuales.length || cuales.includes(g);
-if (toca("cosas")) for (const n of ["impresion", "documento", "topper", "papeleria", "detalle", "globos", "flores", "otro", "calcular", "calendario", "resultados", "productos", "actividad", "publicaciones", "buscar", "bien", "ajustes", "regla"]) guarda(salida, `${n}.webp`, await p.evaluate((x) => cosa(x), n));
-if (toca("gente")) for (const n of ["investigador", "redactor", "imagenes", "critico", "video", "analista"]) guarda(salida, `${n}.webp`, await p.evaluate((x) => retrato(x), n));
+if (toca("cosas")) for (const n of ["impresion", "documento", "topper", "papeleria", "detalle", "globos", "flores", "otro", "calcular", "calendario", "resultados", "productos", "actividad", "publicaciones", "buscar", "bien", "ajustes", "regla", "chats"]) guarda(salida, `${n}.webp`, await p.evaluate((x) => cosa(x), n));
+if (toca("gente")) for (const n of ["investigador", "redactor", "imagenes", "critico", "video", "analista", "atencion"]) guarda(salida, `${n}.webp`, await p.evaluate((x) => retrato(x), n));
 if (toca("ejemplos")) for (const n of ["flores", "globos", "regalo"]) guarda(ejemplos, `${n}.jpg`, await p.evaluate((x) => ejemplo(x), n));
 if (toca("oficina")) {
   const fuente = readFileSync(new URL("../panel/estaticos/fuentes/gabarito.woff2", import.meta.url)).toString("base64"), js = await junta("oficina");
-  const duerme = Object.fromEntries(["investigador", "redactor", "imagenes", "critico", "video", "analista"].map((r) => [r, { estado: "libre", dice: "" }]));
+  const duerme = Object.fromEntries(["investigador", "redactor", "imagenes", "critico", "video", "analista", "atencion"].map((r) => [r, { estado: "libre", dice: "" }]));
   for (const hora of ["dia", "noche"]) {
     const q = await nav.newPage({ viewport: { width: 1000, height: 800 } });
     await q.setContent(`<!doctype html><style>@font-face{font-family:Gabarito;src:url(data:font/woff2;base64,${fuente});font-weight:400 900}body{margin:0;background:transparent}.oficina-escena{width:1000px;height:800px}canvas{width:100%;height:100%;display:block}</style><div class=oficina data-foto data-estado='${JSON.stringify({ hora, bandeja: 2, pedidos: 4, foto: null, agentes: duerme })}'><div class=oficina-escena></div></div>`);

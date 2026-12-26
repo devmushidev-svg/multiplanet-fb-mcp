@@ -13,6 +13,7 @@ from .html import Html, h
 from .marco import DIAS, Marco, csrf, dibujo, icono, nota, oculto, vacio
 from .pedidos import Pedidos
 from .precios import mostrar
+from .vistas_chats import VistasChats
 from .vistas_pedidos import VistasPedidos
 
 NOMBRE_ESTADO = {
@@ -25,7 +26,8 @@ RAZONES = ("Precio", "Foto", "Texto", "No es el momento")
 
 
 class Vistas:
-    def __init__(self, almacen: Almacen, cola: Cola, pedidos: Pedidos, marco: Marco):
+    def __init__(self, almacen: Almacen, cola: Cola, pedidos: Pedidos, marco: Marco, chats: VistasChats | None = None):
+        self.chats = chats
         self.a, self.cola, self.p, self.m = almacen, cola, pedidos, marco
         self.fecha, self.pagina, self.boletos = marco.fecha, marco.pagina, VistasPedidos(pedidos, marco)
 
@@ -126,6 +128,7 @@ class Vistas:
                            urgente and h("span", urgente, class_="et tarde" if atrasados else "et")),
               h("div", map(self.boletos.boleto, pedidos[:6]), class_="fila-boletos") if pedidos else
               h("p", "No hay pedidos pendientes.", class_="tenue")),
+            self.chats and self.chats.esperando(),
             malos and h("section", h("h2", "Esto no salió bien", h("small", len(malos))),
                         h("div", map(self.tarjeta, malos), class_="lista")),
             h("section", h("h2", "Hoy en Facebook"),
@@ -159,7 +162,8 @@ class Vistas:
         """Agrupadas por publicación, no por agente: así se ve qué pasó con cada una."""
         def fila(t: dict) -> Html:
             clase = {"hecha": "bien", "fallida": "mal"}.get(t["estado"], "")
-            return h("li", h("div", h("b", NOMBRE_TIPO[t["tipo"]] + (f" (corrección {t['vuelta']})" if t["vuelta"] else "")),
+            return h("li", h("div", h("b", NOMBRE_TIPO[t["tipo"]] + (f" ({'parte' if t['tipo'] == 'atender' else 'corrección'} "
+                                                                             f"{t['vuelta'] + (t['tipo'] == 'atender')})" if t["vuelta"] else "")),
                              h("span", NOMBRE_TAREA[t["estado"]], class_=f"paso {clase}"), class_="marcas"),
                      t["error"] and h("p", t["error"], class_="malo" if t["estado"] == "fallida" else "tenue"),
                      t["estado"] in ("lista", "reservada") and h("p", "Se espera hasta ", self.fecha(t["limite"]), class_="tenue"),
@@ -168,7 +172,8 @@ class Vistas:
 
         grupos: dict[str, list] = {}
         for t in tareas:
-            clave = "Video del día" if t["tipo"] == "video" else PAGINAS[t["pagina"]] if t["pagina"] else "Para las dos páginas"
+            clave = {"video": "Video del día", "atender": "WhatsApp"}.get(t["tipo"]) or (
+                PAGINAS[t["pagina"]] if t["pagina"] else "Para las dos páginas")
             grupos.setdefault(clave, []).append(t)
         return h("div", (h("div", h("h3", n, (b := next((t["borrador_id"] for t in g if t["borrador_id"]), None)) and
                                     h("a", "ver", href=f"/panel/borradores/{b}")), h("ol", map(fila, g), class_="pasos"))
@@ -571,7 +576,7 @@ class Vistas:
 
 
 HORARIO = {"investigador": "5:00 a. m.", "redactor": "5:40 a. m.", "imagenes": "6:20 a. m.", "critico": "7:00 a. m.",
-           "analista": "los lunes a las 5:20 a. m."}
+           "analista": "los lunes a las 5:20 a. m.", "atencion": "tres veces al día: 8:10 a. m., 12:10 p. m. y 4:40 p. m."}
 
 
 def como_conectar(rol: str) -> str:
@@ -579,7 +584,7 @@ def como_conectar(rol: str) -> str:
         return ("Guardá la dirección como AGENTE_VIDEO donde corra el programa de la carpeta «video» (GitHub Actions o tu "
                 "computadora). El programa pregunta si hay trabajo, arma el video y lo entrega.")
     app = "ChatGPT, que es quien hace las imágenes" if rol == "imagenes" else "Claude o ChatGPT"
-    cuando = HORARIO[rol] if rol == "analista" else f"cada día a las {HORARIO[rol]}"
+    cuando = HORARIO[rol] if rol in ("analista", "atencion") else f"cada día a las {HORARIO[rol]}"
     return f"Agregá la dirección como conector en {app}, y programá una tarea {cuando} con este encargo:"
 
 

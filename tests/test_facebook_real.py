@@ -182,5 +182,5 @@ def test_pantallas_en_modo_real(tmp_path, monkeypatch):
     r = correr(DATA_DIR=str(tmp_path), **HASH, FB_DRY_RUN="0", FB_PAGE_ID="1", FB_PAGE_TOKEN="inventado", PANEL_PUBLICAR="1")
     assert r["panel"] is True and "/panel/revisar" in r["rutas"] and "crear_borrador" in r["tools"]
     assert not [t for t in r["tools"] if "aprobar" in t]
-    assert sorted(x.name for x in tmp_path.glob("*.db")) == ["panel.db", "pedidos.db"]
+    assert sorted(x.name for x in tmp_path.glob("*.db")) == ["chats.db", "panel.db", "pedidos.db"]
     assert not Almacen(tmp_path, ZoneInfo("America/Tegucigalpa"), False).listar()

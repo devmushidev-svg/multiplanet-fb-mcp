@@ -14,6 +14,10 @@
     cola.py          el trabajo diario de los agentes: quién sigue, reintentos y fallos
     agentes.py       una dirección MCP por agente, cada una con sus permisos
     taller.py        la dirección del programa que arma los videos
+
+    chats.py         los chats de WhatsApp y lo que se aprende de ellos (en su propia base)
+    waia.py          la conexión oficial de WhatsApp; solo recibe
+    escucha.py       la dirección a donde llegan los mensajes, y las fotos por bajar
 """
 
 from __future__ import annotations
@@ -29,14 +33,17 @@ from zoneinfo import ZoneInfo
 
 from starlette.routing import Route
 
-from . import agentes, demo, herramientas, web, web_pedidos, web_publicaciones
+from . import agentes, demo, herramientas, web, web_chats, web_pedidos, web_publicaciones
 from .acceso import Acceso, hash_valido
+from .chats import Chats
 from .cola import Cola
 from .datos import Almacen
+from .escucha import CAMINO, Escucha
 from .marco import Marco
 from .medidor import Medidor, NoConectada, NoSePudo
 from .pedidos import Pedidos
 from .publicador import Publicador, Rechazada
+from .vistas_chats import VistasChats
 
 __all__ = ["NoConectada", "NoSePudo", "Panel", "Rechazada", "activar"]
 _log = logging.getLogger("fbmcp.panel")
@@ -50,6 +57,8 @@ class Panel:
     publicador: Publicador | None = None
     cola: Cola | None = None
     medidor: Medidor | None = None  # solo con Facebook de verdad
+    chats: Chats | None = None
+    escucha: Escucha | None = None
 
 
 def activar(mcp, *, usuario: str, clave_hash: str, carpeta: Path, tz: ZoneInfo, simulado: bool,
@@ -66,43 +75,52 @@ def activar(mcp, *, usuario: str, clave_hash: str, carpeta: Path, tz: ZoneInfo, 
         return None
     pedidos = Pedidos(carpeta, tz)
     acceso = Acceso(pedidos, usuario.strip(), clave_hash)
+    chats = Chats(carpeta, tz)
+    escucha = Escucha(chats, enlace)
+    mcp.custom_route(CAMINO, methods=["POST"], name="whatsapp_aviso", include_in_schema=False)(escucha.recibir)
     if not simulado and not publicar_de_verdad:
         # Los pedidos no tocan Facebook. Publicar de verdad se enciende aparte y a propósito.
         _log.warning("Panel: solo pedidos. Para publicar en Facebook desde el panel: PANEL_PUBLICAR=1.")
-        web_pedidos.registrar(web.Sitio(mcp, acceso, Marco(tz, pedidos.reloj, False), cookie_segura, enlace), pedidos)
-        _al_encender(mcp, pedidos)
-        return Panel(pedidos, acceso)
+        sitio = web.Sitio(mcp, acceso, Marco(tz, pedidos.reloj, False, lambda: {"chats": len(chats.sin_responder())}), cookie_segura, enlace)
+        ver_chats = VistasChats(chats, sitio.vista, False)
+        web_pedidos.registrar(sitio, pedidos, ver_chats)
+        web_chats.registrar(sitio, chats, escucha, ver_chats)
+        _al_encender(mcp, pedidos, escucha)
+        return Panel(pedidos, acceso, chats=chats, escucha=escucha)
     almacen = Almacen(carpeta, tz, simulado)
     if con_demo:
         demo.cargar(almacen)
-    cola = Cola(almacen)
+    cola = Cola(almacen, chats)
     publicador = Publicador(almacen, publicar, antes=cola.vuelta)
 
     medidor = Medidor(almacen, leer_posts, bajar_foto) if not simulado and leer_posts and bajar_foto else None
 
     def avisos() -> dict[str, int]:
-        return {"publicaciones": almacen.conteos().get("pendiente", 0)}
+        return {"publicaciones": almacen.conteos().get("pendiente", 0), "chats": len(chats.sin_responder())}
 
     sitio = web.Sitio(mcp, acceso, Marco(tz, almacen.reloj, True, avisos, simulado), cookie_segura, enlace)
-    web_publicaciones.registrar(sitio, almacen, publicador, cola, pedidos, parse_fecha, enlace, medidor)
-    web_pedidos.registrar(sitio, pedidos)
+    ver_chats = VistasChats(chats, sitio.vista, True)
+    web_publicaciones.registrar(sitio, almacen, publicador, cola, pedidos, parse_fecha, enlace, medidor, ver_chats)
+    web_pedidos.registrar(sitio, pedidos, ver_chats)
+    web_chats.registrar(sitio, chats, escucha, ver_chats)
     herramientas.registrar(mcp, almacen, ruta_bandeja, parse_fecha, enlace)
     mcp._mcp_server.instructions = (mcp._mcp_server.instructions or "") + herramientas.INSTRUCCIONES
-    _al_encender(mcp, pedidos, publicador, lambda: agentes.Puerta(cola, mcp.settings.transport_security, recibir_imagenes), medidor)
-    return Panel(pedidos, acceso, almacen, publicador, cola, medidor)
+    _al_encender(mcp, pedidos, escucha, publicador, lambda: agentes.Puerta(cola, mcp.settings.transport_security, recibir_imagenes), medidor)
+    return Panel(pedidos, acceso, almacen, publicador, cola, medidor, chats, escucha)
 
 
-async def _limpieza(pedidos: Pedidos) -> None:
-    """Una vez al día borra las fotos de pedidos viejos."""
+async def _limpieza(pedidos: Pedidos, chats: Chats) -> None:
+    """Una vez al día borra las fotos de pedidos viejos y los chats viejos."""
     while True:
-        try:
-            await asyncio.to_thread(pedidos.limpiar)
-        except Exception:
-            _log.exception("falló la limpieza de fotos de pedidos")
+        for que in (pedidos, chats):
+            try:
+                await asyncio.to_thread(que.limpiar)
+            except Exception:
+                _log.exception("falló la limpieza de %s", type(que).__name__.lower())
         await asyncio.sleep(24 * 3600)
 
 
-def _al_encender(mcp, pedidos: Pedidos, publicador: Publicador | None = None, crear_puerta: Callable | None = None,
+def _al_encender(mcp, pedidos: Pedidos, escucha: Escucha, publicador: Publicador | None = None, crear_puerta: Callable | None = None,
                 medidor: Medidor | None = None) -> None:
     """El publicador y las direcciones de los agentes viven mientras el servidor web está encendido.
     (El `lifespan` de FastMCP no sirve para esto: en modo stateless se ejecuta en cada petición.)"""
@@ -118,7 +136,7 @@ def _al_encender(mcp, pedidos: Pedidos, publicador: Publicador | None = None, cr
         @contextlib.asynccontextmanager
         async def vida(a):
             async with vida_anterior(a) as estado, puerta.abierta() if puerta else contextlib.nullcontext():
-                tareas = [asyncio.create_task(_limpieza(pedidos))]
+                tareas = [asyncio.create_task(_limpieza(pedidos, escucha.c)), asyncio.create_task(escucha.correr())]
                 if publicador:
                     tareas.append(asyncio.create_task(publicador.correr()))
                 if medidor:

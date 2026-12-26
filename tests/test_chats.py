@@ -1,0 +1,305 @@
+"""La entrada de WhatsApp, con chats inventados y un WAIA falso: nada sale a internet."""
+
+import asyncio
+import hashlib
+import hmac
+import io
+import json
+import re
+import time
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import httpx
+import pytest
+from PIL import Image
+from starlette.applications import Starlette
+from starlette.routing import Route
+from starlette.testclient import TestClient
+
+from panel import demo
+from panel.chats import Chats, es_despedida, tapar
+from panel.datos import Conflicto
+from panel.escucha import CAMINO, Escucha
+from panel.waia import Waia
+from test_agentes import caminos, llamar  # noqa: F401
+from test_paginas_pedidos import equipo, ped  # noqa: F401
+
+import server
+
+AHORA = datetime(2030, 5, 10, 18, 0, tzinfo=timezone.utc)
+TZ = ZoneInfo("America/Tegucigalpa")
+SECRETO, CLIENTE, TIENDA = "secreto-inventado", "50400000001", "50400000099"
+
+
+@pytest.fixture
+def chats(tmp_path):
+    return Chats(tmp_path, ZoneInfo("America/Tegucigalpa"), lambda: AHORA)
+
+
+def jpg() -> bytes:
+    b = io.BytesIO()
+    Image.new("RGB", (1800, 900), "orange").save(b, "JPEG")
+    return b.getvalue()
+
+
+def sobre(id, tipo, datos):
+    return {"id": id, "type": tipo, "createdAt": "2030-05-10T17:00:00.000Z",
+            "connection": {"id": "conn_1", "phoneNumber": f"+{TIENDA}"}, "data": datos}
+
+
+def llega(id, minutos=10, de=CLIENTE, **m):
+    m = m or {"type": "text", "text": {"body": "Hola, ¿hacen toppers?"}}
+    hora = str(int((AHORA - timedelta(minutes=minutos)).timestamp()))
+    return sobre(f"evt_{id}", "message.received", {"message": {"id": id, "from": de, "timestamp": hora, **m},
+                                                   "contacts": [{"wa_id": de, "profile": {"name": "Cliente Inventado"}}]})
+
+
+def contesta(id, texto="Sí, con gusto", minutos=5):
+    hora = str(int((AHORA - timedelta(minutes=minutos)).timestamp()))
+    return sobre(f"evt_{id}", "message.echo", {"origin": "device", "message": {
+        "id": id, "from": TIENDA, "to": CLIENTE, "timestamp": hora, "type": "text", "text": {"body": texto}}})
+
+
+def test_guarda_una_sola_vez_y_sabe_quien_espera(chats):
+    for _ in range(2):
+        chats.recibir(llega("m1"))
+    chats.recibir({**llega("m1"), "id": "evt_otro"})  # el mismo mensaje en otro aviso
+    [c] = chats.sin_responder()
+    assert c["titulo"] == "Cliente Inventado" and chats.numeros()["mensajes"] == 1
+    chats.recibir(contesta("m2"))
+    assert chats.sin_responder() == []
+    chats.recibir(llega("m3", 1, type="text", text={"body": "Ok gracias 🙏"}))
+    assert chats.sin_responder() == []
+
+
+def test_lo_raro_no_traba(chats):
+    for datos in ({}, {"message": None}, {"message": {"id": "x"}}, {"message": {"id": "y", "from": CLIENTE, "type": "image", "image": None}}):
+        chats.recibir(sobre(f"evt_{len(str(datos))}", "message.received", datos))
+    chats.recibir({"id": "evt_p", "type": "webhook.test", "connection": None, "data": {"test": True}})
+    chats.recibir(llega("bien"))
+    assert chats.numeros()["mensajes"] == 2
+
+
+def test_si_el_cliente_borra_aqui_tambien(chats):
+    chats.recibir(sobre("evt_b", "message.revoked", {"originalMessageId": "m1"}))  # llega antes que el mensaje
+    chats.recibir(llega("m1"))
+    assert chats.numeros()["mensajes"] == 0
+    chats.recibir(llega("m2", type="image", image={"id": "media2", "caption": "este"}))
+    chats.guardar_foto(chats.por_bajar()["id"], jpg())
+    chats.recibir(sobre("evt_b2", "message.revoked", {"originalMessageId": "m2"}))
+    [m] = chats.chat(1)["mensajes"]
+    assert (m["borrado"], m["texto"], m["foto"]) == (1, "", None)
+
+
+def test_historial_y_la_foto_que_llega_despues(chats):
+    hora = str(int((AHORA - timedelta(days=2)).timestamp()))
+    chats.recibir(sobre("evt_h", "history.batch", {"batchId": "b1", "progress": 40, "messages": [
+        {"contact": CLIENTE, "direction": "in", "message": {"id": "h1", "from": CLIENTE, "timestamp": hora, "type": "media_placeholder"}},
+        {"contact": CLIENTE, "direction": "out", "message": {"id": "h2", "from": TIENDA, "timestamp": hora, "type": "text",
+                                                               "text": {"body": "Listo"}}}, "basura"]}))
+    assert [m["mio"] for m in chats.chat(1)["mensajes"]] == [0, 1] and chats.por_bajar() is None
+    chats.recibir(sobre("evt_h2", "history.batch", {"batchId": "b2", "progress": 60, "messages": [
+        {"contact": CLIENTE, "direction": "in", "message": {"id": "h1", "from": CLIENTE, "timestamp": hora, "type": "image",
+                                                              "image": {"id": "media1"}}}]}))
+    assert chats.por_bajar()["archivo_id"] == "media1" and chats.lineas()[0]["progreso"] == 60
+
+
+def test_al_agente_no_le_llegan_datos_personales(chats):
+    chats.recibir(llega("m1", type="text", text={"body": "Mi identidad es 0801-1990-12345"}))
+    [lote] = [chats.armar_lectura()]
+    enviado = json.dumps(chats.lectura(lote), ensure_ascii=False)
+    assert "[número tapado]" in enviado
+    assert not any(x in enviado for x in (CLIENTE, "12345", "Cliente Inventado"))
+    assert tapar("L 1,500.00 para el 2030") == "L 1,500.00 para el 2030"
+    assert not es_despedida("si") and not es_despedida("ok y cuánto vale?")
+
+
+def test_la_lectura_es_todo_o_nada(chats):
+    chats.recibir(llega("m1"))
+    lote = chats.armar_lectura()
+    n = chats.chat(1)["mensajes"][0]["id"]
+    x = {"chat": 1, "tema": "topper", "pidio": "Un topper", "estado": "falta_responder",
+         "pedido": {"tipo": "topper", "detalle": "Topper", "dia": "2030-05-01", "mensajes": [n]}}
+    with pytest.raises(Conflicto):
+        chats.guardar_lectura(7, lote, [x], [])  # un día que ya pasó
+    assert chats.cuantos_por_leer() == 1 and chats.temas() == []
+    x["pedido"]["dia"] = "2030-05-12"
+    assert "1 pedidos propuestos" in chats.guardar_lectura(7, lote, [x], [])
+    assert chats.guardar_lectura(7, lote, [x], []) == "Ya estaba entregada."
+    assert len(chats.propuestas()) == 1 and chats.cuantos_por_leer() == 0 and len(chats.sin_responder()) == 1
+
+
+def test_la_direccion_solo_acepta_lo_firmado(chats):
+    e = Escucha(chats, "https://panel.example")
+    web = TestClient(Starlette(routes=[Route(CAMINO, e.recibir, methods=["POST"])]))
+
+    def mandar(secreto=SECRETO, hace=0, cambiar=b""):
+        cuerpo, t = json.dumps(llega("m1")).encode(), str(int(time.time()) - hace)
+        firma = hmac.new(secreto.encode(), t.encode() + b"." + cuerpo, hashlib.sha256).hexdigest()
+        return web.post(CAMINO, content=cuerpo + cambiar, headers={"X-Connect-Timestamp": t,
+                                                                  "X-Connect-Signature-256": f"sha256={firma}"}).status_code
+    assert mandar() == 404  # sin conectar, la dirección no existe
+    chats.ajustar(secreto=SECRETO)
+    assert [mandar("otro"), mandar(hace=400), mandar(cambiar=b" "), web.post(CAMINO, content=b"{}").status_code] == [401] * 4
+    assert chats.numeros()["mensajes"] == 0
+    assert mandar() == 200 and chats.numeros()["mensajes"] == 1
+
+
+def test_con_una_llave_se_arma_todo_y_nunca_manda_mensajes(chats):
+    pedidos = []
+
+    def waia(r: httpx.Request) -> httpx.Response:
+        camino = r.url.path.removeprefix("/v1")
+        pedidos.append((r.method, camino))
+        if r.headers["authorization"] != "Bearer wc_prueba_inventada":
+            return httpx.Response(401, json={"error": {"code": "API_KEY_INVALID"}})
+        if camino.startswith("/media/"):
+            return httpx.Response(200, content=jpg())
+        return httpx.Response(200, json={
+            ("GET", "/connections"): {"connections": [{"id": "conn_1", "label": "Tigo", "receiving": "ok"}]},
+            ("GET", "/webhooks"): {"webhooks": []},
+            ("POST", "/webhooks"): {"id": "wh_1", "secret": SECRETO},
+            ("GET", "/webhooks/wh_1"): {"id": "wh_1", "active": False}}.get((r.method, camino), {"ok": True, "data": []}))
+
+    e = Escucha(chats, "https://panel.example", lambda llave: Waia(llave, httpx.MockTransport(waia)))
+
+    async def todo():
+        with pytest.raises(Conflicto):
+            await e.conectar("wc_llave_equivocada_1")
+        assert not chats.conectado()
+        await e.conectar(" wc_prueba_inventada\n")
+        chats.recibir(llega("m1", type="image", image={"id": "media1"}))
+        await e.revisar()
+        assert await e.bajar_fotos() == 1
+        await e.desconectar()
+    asyncio.run(todo())
+    assert chats.lineas()[0]["nombre"] == "Tigo" and chats.chat(1)["mensajes"][0]["foto"]
+    assert ("PATCH", "/webhooks/wh_1") in pedidos and ("DELETE", "/webhooks/wh_1") in pedidos  # reactivó y quitó
+    assert not any("message" in camino for _, camino in pedidos)
+    assert not chats.conectado() and chats.ajuste("llave") == ""
+
+
+# -- con el panel completo ------------------------------------------------------------------
+
+
+@pytest.fixture
+def vivos(app):
+    c = server.PANEL.chats
+    c.borrar_todo()
+    c.ajustar(**{k: None for k in ("llave", "secreto", "aviso_id", "falla", "cuenta")})
+    with server.PANEL.almacen.tx() as cx:
+        cx.execute("DELETE FROM tareas WHERE tipo='atender'")
+    c.reloj, antes = lambda: datetime.now(timezone.utc), c.reloj
+    yield c
+    c.reloj = antes
+
+
+def recien(id, hace=5, de=CLIENTE, **m):
+    s = llega(id, de=de, **m)
+    s["data"]["message"]["timestamp"] = str(int(time.time()) - hace * 60)
+    return s
+
+
+def test_el_equipo_no_ve_los_chats(equipo, vivos):  # noqa: F811
+    vivos.recibir(recien("m1"))
+    for ruta in ("/panel/chats", "/panel/chats/1", "/panel/chats/aprendido", "/panel/chats/conexion", "/panel/pedidos/nuevo?chat=1"):
+        r = equipo.get(ruta)
+        assert "Cliente Inventado" not in r.text and "toppers" not in r.text
+        assert r.status_code == 303 or "nuevo" in ruta
+    assert "/panel/chats" not in equipo.get("/panel/pedidos").text
+    assert equipo.enviar("/panel/chats/conexion", que="borrar", seguro="1").status_code == 403
+
+
+def test_las_pantallas_no_dejan_pasar_codigo(web, vivos):
+    malo = "<script>alert(1)</script>"
+    s = recien("m1", type="text", text={"body": malo})
+    s["data"]["contacts"][0]["profile"]["name"] = malo
+    vivos.recibir(s)
+    vivos.recibir(recien("m2", type="document", document={"filename": malo}))
+    id = vivos.recientes()[0]["id"]
+    for ruta in ("/panel/chats", f"/panel/chats/{id}", "/panel", "/panel/chats/aprendido", "/panel/chats/conexion", f"/panel/pedidos/nuevo?chat={id}"):
+        r = web.get(ruta)
+        assert r.status_code == 200 and malo not in r.text, ruta
+
+
+def test_la_llave_no_se_vuelve_a_mostrar(web, vivos):
+    assert web.enviar("/panel/chats/conexion", que="conectar", llave="cualquier cosa").status_code == 409
+    vivos.ajustar(llave="wc_llave_secreta_inventada", secreto=SECRETO, falla=None)
+    for ruta in ("/panel/chats/conexion", "/panel/chats", "/panel/actividad"):
+        r = web.get(ruta).text
+        assert "wc_llave_secreta" not in r and SECRETO not in r
+
+
+def test_del_chat_al_pedido_con_el_agente(web, vivos, caminos):  # noqa: F811
+    camino = caminos["atencion"]
+    assert "No hay tareas" in llamar(web, camino, "tomar_tarea")[1][0]["text"]
+    vivos.recibir(recien("m1", 30, type="text", text={"body": "Quiero un topper para mañana"}))
+    vivos.recibir(recien("m2", 29, type="image", image={"id": "media2", "caption": "como este"}))
+    vivos.guardar_foto(vivos.por_bajar()["id"], jpg())
+    vivos.recibir(recien("m3", 3, de="50400000002", type="text", text={"body": "Hacen toppers?"}))
+    bien, partes = llamar(web, camino, "tomar_tarea")
+    t = json.loads(partes[0]["text"])
+    assert bien and len(t["chats"]) == 2 and [p["type"] for p in partes].count("image") == 1
+    assert CLIENTE not in partes[0]["text"] and "Cliente Inventado" not in partes[0]["text"]
+    uno = next(c for c in t["chats"] if len(c["mensajes"]) == 2)
+    otro = next(c for c in t["chats"] if c is not uno)
+    manana = (datetime.now(TZ) + timedelta(days=1)).date().isoformat()
+    leidos = [{"chat": uno["chat"], "pidio": "Un topper", "tema": "topper", "estado": "falta_responder",
+               "pedido": {"tipo": "topper", "detalle": "Topper como el de la foto", "dia": manana,
+                          "mensajes": [m["n"] for m in uno["mensajes"]]}},
+              {"chat": otro["chat"], "pidio": "Preguntó por toppers", "tema": "topper", "estado": "atendido"}]
+    idea = {"clase": "respuesta", "titulo": "Tener lista la respuesta de toppers", "detalle": "Lo preguntan seguido.",
+            "chats": [uno["chat"]], "respuesta": "Sí hacemos, desde [precio]."}
+    assert not llamar(web, camino, "entregar_lectura", tarea_id=t["tarea_id"], chats=leidos, ideas=[idea])[0]  # un solo caso no alcanza
+    idea["chats"].append(otro["chat"])
+    for _ in range(2):
+        assert llamar(web, camino, "entregar_lectura", tarea_id=t["tarea_id"], chats=leidos, ideas=[idea])[0]
+    assert "No hay tareas" in llamar(web, camino, "tomar_tarea")[1][0]["text"]
+    [p], [i] = vivos.propuestas(), vivos.ideas()
+    assert [c["id"] for c in vivos.sin_responder()] == [uno["chat"]]
+
+    antes = len(server.PANEL.pedidos.abiertos())
+    r = web.get(f"/panel/pedidos/nuevo?propuesta={p['id']}").text
+    llave, sha = re.search(r'name="llave" value="([\w-]+)"', r)[1], re.search(r'name="foto_chat" value="(\w+)"', r)[1]
+    assert "Topper como el de la foto" in r and "Cliente Inventado" in r
+    for _ in range(2):  # dos toques no lo anotan dos veces
+        r = web.enviar("/panel/pedidos/nuevo", propuesta=p["id"], chat=uno["chat"], llave=llave, tipo="topper", cliente="Cliente Inventado",
+                       detalle="Topper", cuando="manana", foto_chat=sha, follow_redirects=False)
+        assert r.status_code == 303, r.text
+    nuevo = server.PANEL.pedidos.pedido(int(re.search(r"/pedidos/(\d+)", r.headers["location"])[1]))
+    assert len(server.PANEL.pedidos.abiertos()) == antes + 1 and len(nuevo["fotos"]) == 1 and vivos.propuestas() == []
+
+    web.enviar("/panel/chats/aprendido", idea=i["id"], estado="descartada")
+    assert vivos.ideas_para_agente()["ideas_descartadas_no_repetir"] == [idea["titulo"]]
+    assert vivos.para_redactor()["piden_por_whatsapp"] == ["Topper: 2 clientes"]
+
+
+def test_si_el_agente_no_entrega_los_chats_siguen_sin_leer(web, vivos, caminos):  # noqa: F811
+    vivos.recibir(recien("m1"))
+    t = json.loads(llamar(web, caminos["atencion"], "tomar_tarea")[1][0]["text"])
+    llamar(web, caminos["atencion"], "fallar_tarea", tarea_id=t["tarea_id"], motivo="Prueba de falla")
+    assert vivos.cuantos_por_leer() == 1
+    assert json.loads(llamar(web, caminos["atencion"], "tomar_tarea")[1][0]["text"])["tarea_id"] != t["tarea_id"]
+
+
+def test_todas_las_pantallas_con_los_ejemplos(web, vivos):
+    assert demo.cargar_chats(vivos) and not demo.cargar_chats(vivos)
+    for ruta in ("/panel", "/panel/pedidos", "/panel/chats", "/panel/chats?q=topper", "/panel/chats?q=%25", "/panel/chats/aprendido",
+                 "/panel/chats/conexion", *(f"/panel/chats/{c['id']}" for c in vivos.recientes())):
+        assert web.get(ruta).status_code == 200, ruta
+    assert web.get("/panel/chats/99999").status_code == 404 and web.get("/panel/chats/foto/..%2Fx").status_code == 404
+    assert web.enviar("/panel/chats/conexion", que="borrar", seguro="1").status_code in (200, 303)
+    assert vivos.numeros()["mensajes"] == 0 and not list(vivos.fotos.glob("*.jpg"))
+
+
+def test_la_direccion_publica_del_servidor(anonimo, vivos):
+    """Llega sin sesión ni origen propio, como lo manda WAIA: lo único que abre es la firma."""
+    cuerpo, t = json.dumps(recien("m1")).encode(), str(int(time.time()))
+    firma = "sha256=" + hmac.new(SECRETO.encode(), t.encode() + b"." + cuerpo, hashlib.sha256).hexdigest()
+    cabeceras = {"X-Connect-Timestamp": t, "X-Connect-Signature-256": firma, "Content-Type": "application/json"}
+    assert anonimo.post(CAMINO, content=cuerpo, headers=cabeceras).status_code == 404
+    vivos.ajustar(secreto=SECRETO)
+    assert anonimo.post(CAMINO, content=cuerpo, headers=cabeceras | {"X-Connect-Signature-256": "sha256=" + "0" * 64}).status_code == 401
+    assert anonimo.post(CAMINO, content=cuerpo, headers=cabeceras).status_code == 200
+    assert [c["titulo"] for c in vivos.sin_responder()] == ["Cliente Inventado"] and anonimo.get(CAMINO).status_code == 405

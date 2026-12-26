@@ -85,6 +85,15 @@ export const PLANETAS = {
       for (const [r, y] of [[-.5, 0], [0, 0.04], [.5, 0]]) l.pon(torno([[0, 0], [.07, .1], [.055, .2], [0, .28]], 10), "#35b28c", [Math.sin(-r) * .04, 0.5 + y, 0], [0, 0, -r], [1, 1, .5]);
     },
   },
+  atencion: {
+    base: "#a5d94c", ropa: "#ff7f6a", ropa2: "#fff1da",
+    pinta: (x) => { franja(x, "#c6ec7d", 34, 20, 6); franja(x, "#83bd31", 168, 18, 6, 1.6); franja(x, "#c6ec7d", 208, 14, 5, 2.4); mancha(x, "#83bd31", [[70, 90, 34, 18], [240, 80, 28, 14]]); mancha(x, "#ffffff", [[84, 58, 26, 8], [500, 60, 28, 8]]); },
+    encima(l) { // diadema con micrófono
+      l.pon(aro(0.57, 0.035, Math.PI), "#231c3d", [0, 0.02, -.04]);
+      l.pon(cilindro(0.15, 0.15, 0.1), "#4f8df5", [0.545, 0, -.03], [0, 0, Math.PI / 2]).pon(cilindro(0.1, 0.1, 0.14), "#231c3d", [0.55, 0, -.03], [0, 0, Math.PI / 2]);
+      l.pon(capsula(0.022, 0.3), "#231c3d", [0.46, -.17, 0.26], [1.15, 0, .5]).pon(bola(0.055, 14), "#ffc22e", [0.33, -.24, 0.42]);
+    },
+  },
 };
 
 export function agente(rol, { sentado = true } = {}) {
@@ -99,6 +108,7 @@ export function agente(rol, { sentado = true } = {}) {
   if (rol === "investigador") { c.pon(caja(.07, .7, .05, .02), "#8a5a2b", [0, .34, .24], [-.2, 0, .6]); c.pon(caja(.2, .16, .1, .03), "#8a5a2b", [.24, .12, .24], [0, .4, 0]); }
   if (rol === "redactor") { c.pon(torno([[.17, 0], [.235, .03], [.22, .1], [.14, .12]], 24), "#ff6f61", [0, .56, 0]); c.pon(caja(.1, .3, .05, .02), "#ff6f61", [.1, .42, .25], [-.25, 0, .1]); }
   if (rol === "video") { c.pon(aro(.17, .03), p.ropa2, [0, .6, 0], [Math.PI / 2, 0, 0]); c.pon(caja(.26, .13, .05, .03), p.ropa2, [0, .2, .3], [-.05, 0, 0]); }
+  if (rol === "atencion") { c.pon(torno([[.345, .04], [.385, .12], [.375, .3], [.32, .44]], 24), p.ropa2, [0, 0, .012], [0, 0, 0], [1, 1, .83]); c.pon(caja(.2, .12, .04, .02), "#ff7f6a", [0, .24, .315], [-.1, 0, 0]); }
   if (!sentado) for (const s of [-1, 1]) c.pon(capsula(.1, .1), TINTA, [s * .15, -.07, .02]).pon(bola(.13, 14), TINTA, [s * .15, -.17, .07], [0, 0, 0], [1, .65, 1.35]);
   cuerpo.add(c.malla());
   // cabeza

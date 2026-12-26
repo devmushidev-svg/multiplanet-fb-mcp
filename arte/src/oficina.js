@@ -3,7 +3,7 @@ import {
   Color, DirectionalLight, Group, HemisphereLight, MathUtils, NeutralToneMapping, OrthographicCamera, PCFSoftShadowMap, PointLight, Scene,
   SRGBColorSpace, TextureLoader, Vector3, WebGLRenderer,
 } from "three";
-import { BANDEJA, L, MOSTRADOR, PUESTOS, caballete, construir, gatoEnAspiradora } from "./cuarto.js";
+import { BANDEJA, DE_PIE, L, MOSTRADOR, PUESTOS as ESCRITORIOS, caballete, construir, gatoEnAspiradora } from "./cuarto.js";
 import { agente } from "./gente.js";
 import { aro, bola, brillo, caja, cilindro, cono, lote } from "./piezas.js";
 
@@ -12,7 +12,8 @@ const LUZ = { // cielo, suelo, fuerza del ambiente, sol, fuerza, interiores
   alba: ["#ffe6d2", "#ff9f7a", 1.75, "#ffc48a", 2.3, .5], dia: ["#fff8ee", "#ffc39a", 2.05, "#fff1d6", 2.7, 0],
   tarde: ["#ffdcc4", "#ff8d6b", 1.6, "#ffab5e", 2.6, .7], noche: ["#d9d4ff", "#c08ab8", 1.75, "#a9b4ff", 1.0, 1.7],
 };
-const SIGUE = { investigador: "redactor", redactor: "imagenes", imagenes: "critico", critico: "bandeja", video: "bandeja", analista: "redactor" };
+const SIGUE = { investigador: "redactor", redactor: "imagenes", imagenes: "critico", critico: "bandeja", video: "bandeja", analista: "redactor", atencion: "pedidos" };
+const PUESTOS = { ...ESCRITORIOS, ...DE_PIE };
 const suave = (a, b, k, dt) => MathUtils.damp(a, b, k, dt);
 
 class Oficina {
@@ -50,7 +51,7 @@ class Oficina {
     Object.assign(this, { cuarto: c, gente: {}, papeles: [], regalos: [] });
     s.add(c.grupo);
     for (const [rol, p] of Object.entries(PUESTOS)) {
-      const a = agente(rol);
+      const a = agente(rol, { sentado: !DE_PIE[rol] });
       a.position.set(p.x, .56, p.z); a.rotation.y = p.ry;
       a.fase = Object.keys(this.gente).length * 1.7; a.animo = "libre"; a.k = { duerme: 0, trabaja: 0, hecho: 0, falla: 0, salto: 0 };
       s.add(a); this.gente[rol] = a;
@@ -120,7 +121,7 @@ class Oficina {
   voz(rol) { for (const b of this.caja.querySelectorAll("[data-rol]")) b.classList.toggle("habla", b.dataset.rol === rol); }
   punto(quien, alto = 1.75) {
     if (quien === "bandeja") return new Vector3(BANDEJA.x + .12, 1.15, BANDEJA.z - .12);
-    if (quien === "pedidos") return new Vector3(MOSTRADOR.x + .2, 1.5, MOSTRADOR.z);
+    if (quien === "pedidos") return new Vector3(MOSTRADOR.x - .2, .42, MOSTRADOR.z + .5); // al frente, para no taparle la cara a quien atiende
     const p = PUESTOS[quien];
     return new Vector3(p.x, .56 + alto, p.z);
   }

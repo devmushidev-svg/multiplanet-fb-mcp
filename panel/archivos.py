@@ -13,7 +13,7 @@ from .cola import ROLES
 
 CARPETA = Path(__file__).parent / "estaticos"
 DIBUJOS = ("impresion", "documento", "topper", "papeleria", "detalle", "globos", "flores", "otro", "calcular", "calendario",
-           "resultados", "productos", "actividad", "publicaciones", "buscar", "bien", "ajustes", "regla")
+           "resultados", "productos", "actividad", "publicaciones", "buscar", "bien", "ajustes", "regla", "chats")
 _LUGAR = {"panel.css": "panel.css", "panel.js": "panel.js", "oficina.js": "oficina.js.gz",
           **{f"{n}.woff2": f"fuentes/{n}.woff2" for n in ("gabarito", "figtree")},
           **{f"{n}.webp": f"dibujos/{n}.webp" for n in (*DIBUJOS, *ROLES, "oficina-dia", "oficina-noche")}}

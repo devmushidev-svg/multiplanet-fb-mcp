@@ -1,0 +1,617 @@
+"""Los chats de WhatsApp del negocio, para aprender de ellos: qué piden, cómo se atiende y qué se podría automatizar.
+
+Solo entra información: aquí no hay forma de contestarle a un cliente. Viven en su propia base (chats.db), con las fotos
+en chats-fotos. De los documentos y las notas de voz se guarda que llegaron, no el archivo.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from statistics import median
+from zoneinfo import ZoneInfo
+
+from .datos import Base, Conflicto, NoExiste, desde_iso, escribir_foto, iso, ruta_foto
+from .pedidos import TIPOS, mostrar_telefono
+
+GUARDAR_FOTOS = timedelta(days=90)
+GUARDAR_TEXTO = timedelta(days=365)
+PENDIENTE = timedelta(days=3)       # un cliente sin respuesta hace más que esto ya no es «pendiente»
+RECIENTE = timedelta(days=3)        # solo de lo reciente se proponen pedidos
+CHATS_POR_LECTURA, MENSAJES_POR_CHAT, FOTOS_POR_LECTURA, CONTEXTO = 10, 60, 8, 6
+MAX_INTENTOS = 8
+LADO_FOTO = 1280
+ARCHIVOS = ("image", "video", "audio", "document", "sticker")
+NOMBRE_TIPO = {"image": "Foto", "video": "Video", "audio": "Nota de voz", "document": "Documento", "sticker": "Sticker",
+               "location": "Ubicación", "contacts": "Contacto", "order": "Carrito", "archivo": "Archivo", "otro": "Mensaje"}
+CLASES = {"automatizar": "Se puede automatizar", "atencion": "Para atender mejor", "respuesta": "Respuesta lista para usar",
+          "venta": "Oportunidad de venta"}
+TEMAS = {**{k: v[0] for k, v in TIPOS.items()}, "consulta": "Solo preguntó", "nada": "Nada que vender"}
+RESUELTOS = ("atendido", "solo_saludo")
+_log = logging.getLogger("fbmcp.chats")
+
+MIGRACIONES = ["""
+CREATE TABLE ajustes (clave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+CREATE TABLE avisos (id TEXT PRIMARY KEY, creado TEXT NOT NULL);  -- los ya recibidos: pueden llegar dos veces
+CREATE TABLE lineas (  -- un número del negocio (Tigo, Claro…)
+    id TEXT PRIMARY KEY, telefono TEXT NOT NULL DEFAULT '', nombre TEXT NOT NULL DEFAULT '',
+    estado TEXT NOT NULL DEFAULT '', historial TEXT NOT NULL DEFAULT '', progreso INTEGER, visto TEXT NOT NULL
+);
+CREATE TABLE chats (
+    id INTEGER PRIMARY KEY, linea TEXT NOT NULL REFERENCES lineas(id), contacto TEXT NOT NULL,
+    telefono TEXT NOT NULL DEFAULT '', nombre TEXT NOT NULL DEFAULT '',
+    leido_hasta INTEGER NOT NULL DEFAULT 0,     -- último mensaje que ya leyó el agente
+    resuelto_hasta INTEGER NOT NULL DEFAULT 0,  -- hasta aquí no hace falta contestar
+    UNIQUE (linea, contacto)
+);
+CREATE TABLE mensajes (
+    id INTEGER PRIMARY KEY, wamid TEXT NOT NULL UNIQUE, chat_id INTEGER NOT NULL REFERENCES chats(id),
+    mio INTEGER NOT NULL, tipo TEXT NOT NULL, texto TEXT NOT NULL DEFAULT '', cuando TEXT NOT NULL,
+    anuncio TEXT NOT NULL DEFAULT '', nombre_archivo TEXT NOT NULL DEFAULT '',
+    archivo TEXT NOT NULL DEFAULT '' CHECK (archivo IN ('','pendiente','lista','perdida','borrada')),
+    archivo_id TEXT, foto TEXT, intentos INTEGER NOT NULL DEFAULT 0, proximo TEXT,
+    editado INTEGER NOT NULL DEFAULT 0, borrado INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX mensajes_chat ON mensajes(chat_id, cuando, id);
+CREATE INDEX mensajes_archivo ON mensajes(archivo, proximo);
+CREATE INDEX mensajes_foto ON mensajes(foto);
+CREATE TABLE borrados (wamid TEXT PRIMARY KEY, creado TEXT NOT NULL);  -- el borrado puede llegar antes que el mensaje
+CREATE TABLE lecturas (tarea_id INTEGER PRIMARY KEY, chats INTEGER NOT NULL, mensajes INTEGER NOT NULL, creado TEXT NOT NULL);
+CREATE TABLE temas (
+    id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats(id), tema TEXT NOT NULL, resumen TEXT NOT NULL,
+    estado TEXT NOT NULL, cuando TEXT NOT NULL
+);
+CREATE INDEX temas_cuando ON temas(cuando);
+CREATE TABLE propuestas (  -- pedidos que encontró el agente; los anota una persona
+    id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats(id), tipo TEXT NOT NULL, detalle TEXT NOT NULL,
+    dia TEXT NOT NULL DEFAULT '', hora TEXT NOT NULL DEFAULT '', datos TEXT NOT NULL DEFAULT '{}',
+    mensajes TEXT NOT NULL DEFAULT '[]', pedido_id INTEGER, creado TEXT NOT NULL,
+    estado TEXT NOT NULL DEFAULT 'nueva' CHECK (estado IN ('nueva','anotada','descartada'))
+);
+CREATE TABLE ideas (
+    id INTEGER PRIMARY KEY, clase TEXT NOT NULL, titulo TEXT NOT NULL, detalle TEXT NOT NULL, respuesta TEXT NOT NULL DEFAULT '',
+    chats TEXT NOT NULL, estado TEXT NOT NULL DEFAULT 'nueva' CHECK (estado IN ('nueva','guardada','descartada')),
+    creado TEXT NOT NULL, actualizado TEXT NOT NULL
+);
+"""]
+
+_CIERRA = {"ok", "okay", "oki", "okey", "vaya", "listo", "gracias", "dale", "perfecto", "excelente", "amen", "bendiciones", "igualmente",
+           "entendido", "cabal", "adios"}
+_ACOMPANA = _CIERRA | {"muchas", "mil", "bueno", "buenisimo", "super", "muy", "amable", "por", "todo", "feliz", "buen", "dia", "tarde",
+                       "noche", "de", "nada", "esta", "bien", "que", "dios", "le", "te", "lo", "bendiga"}
+# Identidad, tarjetas y cuentas: al agente no le sirven para aprender. Los teléfonos de 8 números quedan.
+_NUMERO_LARGO = re.compile(r"(?<!\d)(?:\d{4}[ -]\d{4}[ -]\d{5}|\d{4}(?:[ -]\d{4}){2,3}(?:[ -]\d{1,4})?|\d+(?:-\d+)*)(?!\d)")
+
+
+def tapar(texto: str) -> str:
+    return _NUMERO_LARGO.sub(lambda m: "[número tapado]" if len(re.sub(r"\D", "", m[0])) >= 9 else m[0], texto)
+
+
+def es_despedida(texto: str) -> bool:
+    """«Ok, gracias 🙏» no espera respuesta."""
+    plano = texto.lower().translate(str.maketrans("áéíóúü", "aeiouu"))
+    if "?" in plano or "¿" in plano:
+        return False
+    palabras = re.findall(r"[a-zñ0-9]+", plano)
+    return not palabras or (len(palabras) <= 8 and any(p in _CIERRA for p in palabras) and all(p in _ACOMPANA for p in palabras))
+
+
+def _texto_de(m: dict) -> tuple[str, str, str]:
+    """(tipo, texto, nombre del archivo) de un mensaje con la forma de Meta."""
+    tipo = str(m.get("type") or "otro")
+    d = m.get(tipo) if isinstance(m.get(tipo), dict) else {}
+    if tipo == "text":
+        return "text", str(d.get("body") or ""), ""
+    if tipo in ARCHIVOS:
+        return tipo, str(d.get("caption") or ""), str(d.get("filename") or "")[:200]
+    if tipo == "button":
+        return "text", str(d.get("text") or ""), ""
+    if tipo == "interactive":
+        r = d.get("button_reply") or d.get("list_reply") or {}
+        return "text", str(r.get("title") or ""), ""
+    if tipo == "location":
+        return tipo, " ".join(str(d[k]) for k in ("name", "address") if d.get(k)), ""
+    if tipo == "order":
+        cosas = [f"{p.get('quantity', 1)} × {p.get('product_retailer_id', '?')}" for p in d.get("product_items") or []]
+        return tipo, "; ".join(filter(None, [", ".join(cosas), str(d.get("text") or "")])), ""
+    if tipo == "contacts":
+        return tipo, "", ""
+    return ("archivo" if tipo == "media_placeholder" else "otro"), "", ""
+
+
+class Chats(Base):
+    def __init__(self, carpeta: Path, tz: ZoneInfo, reloj=None):
+        self.tz, self.fotos = tz, carpeta / "chats-fotos"
+        self.fotos.mkdir(parents=True, exist_ok=True)
+        ruta = carpeta / "chats.db"
+        ruta.touch(mode=0o600)
+        ruta.chmod(0o600)  # guarda la llave de la conexión: que solo la lea el servicio
+        super().__init__(ruta, reloj)
+
+    def _migraciones(self) -> list[str]:
+        return MIGRACIONES
+
+    # -- la conexión -----------------------------------------------------------------------
+
+    def ajuste(self, clave: str) -> str:
+        with self._conexion() as cx:
+            f = cx.execute("SELECT valor FROM ajustes WHERE clave=?", (clave,)).fetchone()
+        return f["valor"] if f else ""
+
+    def ajustar(self, **valores: str | None) -> None:
+        with self.tx() as cx:
+            for clave, valor in valores.items():
+                if valor is None:
+                    cx.execute("DELETE FROM ajustes WHERE clave=?", (clave,))
+                else:
+                    cx.execute("INSERT OR REPLACE INTO ajustes VALUES (?,?)", (clave, valor))
+
+    def conectado(self) -> bool:
+        return bool(self.ajuste("secreto"))
+
+    def lineas(self) -> list[dict]:
+        with self._conexion() as cx:
+            return [dict(f) for f in cx.execute(
+                "SELECT l.*, (SELECT count(*) FROM chats WHERE linea=l.id) AS chats FROM lineas l ORDER BY visto")]
+
+    def poner_linea(self, id: str, telefono: str = "", nombre: str = "", estado: str = "") -> None:
+        with self.tx() as cx:
+            self._linea(cx, id, telefono, nombre, estado)
+
+    def _linea(self, cx, id: str, telefono: str = "", nombre: str = "", estado: str = "") -> None:
+        cx.execute("INSERT INTO lineas (id, telefono, nombre, estado, visto) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                   "telefono=coalesce(nullif(excluded.telefono,''), telefono), nombre=coalesce(nullif(excluded.nombre,''), nombre), "
+                   "estado=coalesce(nullif(excluded.estado,''), estado)",
+                   (id, re.sub(r"\D", "", telefono), nombre[:80], estado[:40], self.ahora()))
+
+    # -- lo que llega ----------------------------------------------------------------------
+
+    def recibir(self, sobre: dict) -> None:
+        """Guarda un aviso ya verificado. Repetirlo no hace nada. Lo que no se entiende se salta: no traba lo demás."""
+        id, tipo = str(sobre.get("id") or ""), str(sobre.get("type") or "")
+        datos = sobre.get("data") if isinstance(sobre.get("data"), dict) else {}
+        c = sobre.get("connection") if isinstance(sobre.get("connection"), dict) else {}
+        linea = str(c.get("id") or datos.get("connectionId") or "")
+        with self.tx() as cx:
+            if id and not cx.execute("INSERT OR IGNORE INTO avisos VALUES (?,?)", (id, self.ahora())).rowcount:
+                return
+            if tipo == "webhook.test" or datos.get("test") is True:
+                return
+            if tipo.startswith("account."):
+                cx.execute("INSERT OR REPLACE INTO ajustes VALUES ('cuenta', ?)", (
+                    "vencida" if tipo.endswith("expired") else f"quedan {datos.get('days')}" if datos.get("days") else "por vencer",))
+                return
+            if not linea:
+                return
+            self._linea(cx, linea, str(c.get("phoneNumber") or ""))
+            if tipo in ("message.received", "message.echo"):
+                self._uno(cx, linea, datos.get("message"), tipo == "message.echo", datos.get("contacts"), sobre.get("createdAt"))
+            elif tipo == "message.edited":
+                if isinstance(datos.get("message"), dict) and datos.get("textAvailable") is not False:
+                    self._uno(cx, linea, {**datos["message"], "id": datos.get("originalMessageId") or datos["message"].get("id")},
+                              datos.get("origin") == "device" or bool(datos["message"].get("to")), datos.get("contacts"),
+                              sobre.get("createdAt"), editado=True)
+            elif tipo == "message.revoked":
+                self._borrar(cx, str(datos.get("originalMessageId") or ""))
+            elif tipo == "history.batch":
+                self._lote(cx, linea, datos)
+            elif tipo.startswith("history."):
+                self._historial(cx, linea, tipo, datos)
+            elif tipo in ("connection.status_changed", "connection.disconnected", "connection.created"):
+                estado = datos.get("status") or ("disconnected" if tipo.endswith("disconnected") else "connected")
+                cx.execute("UPDATE lineas SET estado=? WHERE id=?", (str(estado)[:40], linea))
+
+    def recibir_lote(self, linea: str, lote: dict) -> None:
+        """Un lote del historial pedido a mano (cuando el aviso no pudo llegar)."""
+        with self.tx() as cx:
+            self._linea(cx, linea)
+            self._lote(cx, linea, lote)
+
+    def _lote(self, cx, linea: str, datos: dict) -> None:
+        for x in datos.get("messages") or []:
+            if not isinstance(x, dict) or not isinstance(x.get("message"), dict):
+                continue
+            contacto = x.get("contact")
+            if isinstance(contacto, dict):
+                contacto = contacto.get("wa_id") or contacto.get("user_id")
+            conexion = x.get("connect") or x["message"].get("connect") or {}
+            self._uno(cx, linea, x["message"], x.get("direction") == "out", None, None, contacto=str(contacto or ""),
+                      sin_archivo=((conexion.get("media") or {}).get("status") == "unavailable"))
+        progreso = datos.get("progress")
+        cx.execute("UPDATE lineas SET historial='llegando', progreso=coalesce(max(coalesce(progreso, 0), ?), progreso) "
+                   "WHERE id=? AND historial<>'completo'", (progreso if isinstance(progreso, int) else None, linea))
+
+    def _historial(self, cx, linea: str, tipo: str, datos: dict) -> None:
+        nuevo = {"history.completed": "completo", "history.dropped": "perdido"}.get(tipo) or (
+            "sin permiso" if datos.get("shared") is False else "llegando")
+        progreso = datos.get("progress") if isinstance(datos.get("progress"), int) else None
+        cx.execute("UPDATE lineas SET historial=?, progreso=coalesce(?, progreso) WHERE id=? AND (historial<>'completo' OR ?='completo')",
+                   (nuevo, progreso, linea, nuevo))
+
+    def _uno(self, cx, linea: str, m, mio: bool, contactos, creado, contacto: str = "", editado: bool = False,
+             sin_archivo: bool = False) -> None:
+        if not isinstance(m, dict) or not m.get("id"):
+            return
+        wamid, tipo_crudo = str(m["id"]), str(m.get("type") or "")
+        if tipo_crudo in ("reaction", "system") or cx.execute("SELECT 1 FROM borrados WHERE wamid=?", (wamid,)).fetchone():
+            return
+        contacto = contacto or str((m.get("to") or m.get("to_user_id") if mio else m.get("from") or m.get("from_user_id")) or "")
+        if not contacto:
+            _log.warning("chats: llegó un mensaje sin contacto (%s)", tipo_crudo[:30])
+            return
+        nombre = next((str((c.get("profile") or {}).get("name") or (c.get("profile") or {}).get("username") or "")
+                       for c in contactos or [] if isinstance(c, dict)), "") if not mio else ""
+        chat = self._chat(cx, linea, contacto, nombre)
+        tipo, texto, archivo = _texto_de(m)
+        d = m.get(tipo) if tipo in ARCHIVOS and isinstance(m.get(tipo), dict) else {}
+        media = str(d.get("id") or "")
+        media = media if re.fullmatch(r"[\w.-]{1,200}", media) else ""
+        estado = ("perdida" if sin_archivo else "pendiente" if media else "") if tipo == "image" else ""
+        anuncio = m.get("referral") if isinstance(m.get("referral"), dict) else {}
+        ya = cx.execute("SELECT id, tipo, editado FROM mensajes WHERE wamid=?", (wamid,)).fetchone()
+        if ya and editado:
+            cx.execute("UPDATE mensajes SET texto=?, editado=1 WHERE id=?", (texto[:8000], ya["id"]))
+        elif ya and ya["tipo"] == "archivo" and tipo != "archivo":  # el historial manda primero un hueco y después la foto
+            cx.execute("UPDATE mensajes SET tipo=?, texto=?, nombre_archivo=?, archivo=?, archivo_id=?, proximo=? WHERE id=?",
+                       (tipo, texto[:8000], archivo, estado, media or None, self.ahora(), ya["id"]))
+        elif not ya:
+            cx.execute("INSERT INTO mensajes (wamid, chat_id, mio, tipo, texto, cuando, anuncio, nombre_archivo, archivo, archivo_id, "
+                       "proximo, editado) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (wamid, chat, int(mio), tipo, texto[:8000], self._cuando(m.get("timestamp"), creado),
+                        str(anuncio.get("headline") or anuncio.get("body") or "")[:200], archivo, estado, media or None,
+                        self.ahora(), int(editado)))
+
+    def _cuando(self, segundos, creado) -> str:
+        """La hora del mensaje. Si no viene, la del aviso. Nunca en el futuro."""
+        ahora = self.reloj()
+        try:
+            t = datetime.fromtimestamp(int(segundos), timezone.utc)
+        except (TypeError, ValueError, OverflowError, OSError):
+            try:
+                t = datetime.fromisoformat(str(creado).replace("Z", "+00:00"))
+                t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+            except ValueError:
+                t = ahora
+        return iso(min(t, ahora))
+
+    @staticmethod
+    def _chat(cx, linea: str, contacto: str, nombre: str) -> int:
+        telefono = contacto if re.fullmatch(r"\d{8,15}", contacto) else ""
+        return cx.execute(
+            "INSERT INTO chats (linea, contacto, telefono, nombre) VALUES (?,?,?,?) ON CONFLICT(linea, contacto) DO UPDATE SET "
+            "nombre=coalesce(nullif(excluded.nombre,''), nombre) RETURNING id", (linea, contacto[:120], telefono, nombre[:80])).fetchone()[0]
+
+    def _borrar(self, cx, wamid: str) -> None:
+        """Si el cliente borró el mensaje, aquí también se borra."""
+        if wamid:
+            cx.execute("INSERT OR IGNORE INTO borrados VALUES (?,?)", (wamid, self.ahora()))
+            cx.execute("UPDATE mensajes SET borrado=1, texto='', nombre_archivo='', archivo_id=NULL, foto=NULL, anuncio='', "
+                       "archivo=CASE archivo WHEN '' THEN '' ELSE 'borrada' END WHERE wamid=?", (wamid,))
+
+    # -- fotos -----------------------------------------------------------------------------
+
+    def por_bajar(self) -> dict | None:
+        with self._conexion() as cx:
+            f = cx.execute("SELECT id, archivo_id, intentos FROM mensajes WHERE archivo='pendiente' AND proximo<=? "
+                           "ORDER BY cuando DESC LIMIT 1", (self.ahora(),)).fetchone()
+        return dict(f) if f else None
+
+    def guardar_foto(self, mensaje: int, datos: bytes) -> None:
+        try:
+            sha, _, _ = escribir_foto(datos, self.fotos, LADO_FOTO)
+        except Conflicto:
+            return self.no_bajo(mensaje, definitivo=True)
+        with self.tx() as cx:
+            quedo = cx.execute("UPDATE mensajes SET foto=?, archivo='lista' WHERE id=? AND archivo='pendiente'", (sha, mensaje)).rowcount
+        if not quedo:  # el cliente la borró mientras se bajaba
+            self._quitar_archivos([sha])
+
+    def no_bajo(self, mensaje: int, definitivo: bool = False) -> None:
+        with self.tx() as cx:
+            f = cx.execute("SELECT intentos FROM mensajes WHERE id=?", (mensaje,)).fetchone()
+            n = f["intentos"] + 1
+            cx.execute("UPDATE mensajes SET intentos=?, archivo=?, proximo=? WHERE id=? AND archivo='pendiente'",
+                       (n, "perdida" if definitivo or n >= MAX_INTENTOS else "pendiente",
+                        iso(self.reloj() + timedelta(minutes=2 ** n)), mensaje))
+
+    def ruta_foto(self, sha: str, chica: bool = False) -> Path:
+        return ruta_foto(self.fotos, sha, chica)
+
+    def _quitar_archivos(self, shas) -> None:
+        with self._conexion() as cx:
+            sobran = [s for s in shas if not cx.execute("SELECT 1 FROM mensajes WHERE foto=? LIMIT 1", (s,)).fetchone()]
+        for sha in sobran:
+            for chica in (False, True):
+                self.ruta_foto(sha, chica).unlink(missing_ok=True)
+
+    def limpiar(self) -> None:
+        """Una vez al día: fotos de más de 90 días, mensajes de más de un año y fotos que ya nadie usa."""
+        ahora = self.reloj()
+        with self.tx() as cx:
+            cx.execute("UPDATE mensajes SET foto=NULL, archivo='borrada' WHERE foto IS NOT NULL AND cuando<?", (iso(ahora - GUARDAR_FOTOS),))
+            cx.execute("DELETE FROM mensajes WHERE cuando<?", (iso(ahora - GUARDAR_TEXTO),))
+            cx.execute("DELETE FROM avisos WHERE creado<?", (iso(ahora - timedelta(days=10)),))
+            cx.execute("DELETE FROM borrados WHERE creado<?", (iso(ahora - timedelta(days=30)),))
+        # Las recién escritas se dejan: su mensaje puede estar guardándose en este momento.
+        viejas = {p.stem.removesuffix("-m") for p in self.fotos.glob("*.jpg") if p.stat().st_mtime < ahora.timestamp() - 3600}
+        self._quitar_archivos(viejas)
+
+    def borrar_todo(self) -> None:
+        with self.tx() as cx:
+            for tabla in ("temas", "propuestas", "ideas", "lecturas", "mensajes", "chats", "borrados", "avisos", "lineas"):
+                cx.execute(f"DELETE FROM {tabla}")
+        with self._conexion() as cx:
+            cx.execute("VACUUM")
+            cx.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for p in self.fotos.glob("*.jpg"):
+            p.unlink(missing_ok=True)
+
+    # -- para el panel ---------------------------------------------------------------------
+
+    def _presentar(self, f) -> dict:
+        d = dict(f)
+        d["titulo"] = d["nombre"] or mostrar_telefono(d["telefono"]) or "Sin nombre"
+        return d
+
+    _ULTIMO = ("SELECT c.*, l.telefono AS linea_telefono, l.nombre AS linea_nombre, m.id AS ultimo_id, m.mio, m.tipo, m.texto, m.cuando, "
+               "m.borrado, m.foto FROM chats c JOIN lineas l ON l.id=c.linea JOIN mensajes m ON m.id=(SELECT id FROM mensajes "
+               "WHERE chat_id=c.id ORDER BY cuando DESC, id DESC LIMIT 1)")
+
+    def sin_responder(self) -> list[dict]:
+        """La última palabra la tuvo el cliente y no fue un «gracias». Primero el que más espera."""
+        with self._conexion() as cx:
+            filas = cx.execute(f"{self._ULTIMO} WHERE m.mio=0 AND m.borrado=0 AND m.id>c.resuelto_hasta AND m.cuando>=? ORDER BY m.cuando",
+                               (iso(self.reloj() - PENDIENTE),)).fetchall()
+        return [self._presentar(f) for f in filas if not (f["tipo"] == "text" and es_despedida(f["texto"])) and f["tipo"] != "sticker"]
+
+    def recientes(self, buscar: str = "", limite: int = 40) -> list[dict]:
+        donde, datos = "", []
+        if buscar:
+            p = "%" + re.sub(r"([%_\\])", r"\\\1", buscar) + "%"
+            numeros = re.sub(r"\D", "", buscar)
+            donde = (" WHERE c.nombre LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM mensajes x WHERE x.chat_id=c.id AND x.texto LIKE ? "
+                     "ESCAPE '\\')" + (" OR c.telefono LIKE ?" if numeros else ""))
+            datos = [p, p] + ([f"%{numeros}%"] if numeros else [])
+        with self._conexion() as cx:
+            return [self._presentar(f) for f in cx.execute(f"{self._ULTIMO}{donde} ORDER BY m.cuando DESC LIMIT ?", (*datos, limite))]
+
+    def chat(self, id: int) -> dict:
+        with self._conexion() as cx:
+            f = cx.execute("SELECT c.*, l.telefono AS linea_telefono, l.nombre AS linea_nombre FROM chats c JOIN lineas l ON l.id=c.linea "
+                           "WHERE c.id=?", (id,)).fetchone()
+            if not f:
+                raise NoExiste("Ese chat no existe.")
+            d = self._presentar(f)
+            d["mensajes"] = [dict(m) for m in cx.execute(
+                "SELECT * FROM (SELECT * FROM mensajes WHERE chat_id=? ORDER BY cuando DESC, id DESC LIMIT 200) ORDER BY cuando, id", (id,))]
+            d["propuestas"] = [self._propuesta(p) for p in cx.execute(
+                f"{self._PROPUESTAS} WHERE p.chat_id=? AND p.estado='nueva' ORDER BY p.id", (id,))]
+        return d
+
+    def ya_esta(self, id: int) -> None:
+        with self.tx() as cx:
+            if not cx.execute("UPDATE chats SET resuelto_hasta=(SELECT coalesce(max(id), 0) FROM mensajes WHERE chat_id=chats.id) "
+                              "WHERE id=?", (id,)).rowcount:
+                raise NoExiste("Ese chat no existe.")
+
+    def numeros(self) -> dict:
+        """Cuánto se tarda en contestar (de 7 a. m. a 6 p. m.) y cuántos escriben, en los últimos 30 días."""
+        desde = self.reloj() - timedelta(days=30)
+        esperas, chats, chat, espera = [], set(), None, None
+        with self._conexion() as cx:
+            total = cx.execute("SELECT count(*) FROM mensajes").fetchone()[0]
+            fotos = cx.execute("SELECT count(*) FROM mensajes WHERE archivo='lista'").fetchone()[0]
+            for m in cx.execute("SELECT chat_id, mio, cuando FROM mensajes WHERE cuando>=? AND borrado=0 ORDER BY chat_id, cuando, id",
+                                (iso(desde),)):
+                if m["chat_id"] != chat:
+                    chat, espera = m["chat_id"], None
+                if not m["mio"]:
+                    chats.add(chat)
+                    espera = espera or desde_iso(m["cuando"])
+                elif espera:
+                    if 7 <= espera.astimezone(self.tz).hour < 18:
+                        esperas.append((desde_iso(m["cuando"]) - espera).total_seconds() / 60)
+                    espera = None
+        return {"mensajes": total, "fotos": fotos, "clientes": len(chats), "respuesta": median(esperas) if len(esperas) >= 5 else None}
+
+    def temas(self, dias: int = 90) -> list[tuple[str, int]]:
+        """Qué piden: cuántos chats distintos hablaron de cada cosa."""
+        with self._conexion() as cx:
+            return [(f["tema"], f["n"]) for f in cx.execute(
+                "SELECT tema, count(DISTINCT chat_id) AS n FROM temas WHERE cuando>=? AND tema<>'nada' GROUP BY tema ORDER BY n DESC, tema",
+                (iso(self.reloj() - timedelta(days=dias)),))]
+
+    def se_enfriaron(self, dias: int = 30) -> int:
+        with self._conexion() as cx:
+            return cx.execute("SELECT count(DISTINCT chat_id) FROM temas WHERE estado='se_enfrio' AND cuando>=?",
+                              (iso(self.reloj() - timedelta(days=dias)),)).fetchone()[0]
+
+    # -- pedidos que encontró el agente ----------------------------------------------------
+
+    _PROPUESTAS = "SELECT p.*, c.nombre, c.telefono FROM propuestas p JOIN chats c ON c.id=p.chat_id"
+
+    def _propuesta(self, f) -> dict:
+        d = self._presentar(f)
+        d["datos"], d["mensajes"] = json.loads(d["datos"]), json.loads(d["mensajes"])
+        return d
+
+    def propuestas(self) -> list[dict]:
+        with self._conexion() as cx:
+            return [self._propuesta(f) for f in cx.execute(f"{self._PROPUESTAS} WHERE p.estado='nueva' ORDER BY p.id DESC LIMIT 30")]
+
+    def propuesta(self, id: int) -> dict:
+        with self._conexion() as cx:
+            f = cx.execute(f"{self._PROPUESTAS} WHERE p.id=?", (id,)).fetchone()
+        if not f:
+            raise NoExiste("Ese pedido propuesto no existe.")
+        return self._propuesta(f)
+
+    def cerrar_propuesta(self, id: int, estado: str, pedido_id: int | None = None) -> None:
+        with self.tx() as cx:
+            if not cx.execute("UPDATE propuestas SET estado=?, pedido_id=coalesce(?, pedido_id) WHERE id=? AND (estado='nueva' OR estado=? OR ?='anotada')",
+                              (estado, pedido_id, id, estado, estado)).rowcount:
+                raise Conflicto("Ese pedido ya se había resuelto.")
+
+    def fotos_de(self, chat: int, mensajes: list[int] = (), limite: int = 8) -> list[str]:
+        """Las fotos del cliente: primero las que el agente ligó al pedido; si no hay, las de los últimos días."""
+        with self._conexion() as cx:
+            if mensajes:
+                filas = cx.execute(f"SELECT foto FROM mensajes WHERE chat_id=? AND foto IS NOT NULL AND id IN ({','.join('?' * len(mensajes))}) "
+                                   "ORDER BY cuando LIMIT ?", (chat, *mensajes, limite)).fetchall()
+                if filas:
+                    return list(dict.fromkeys(f["foto"] for f in filas))
+            return list(dict.fromkeys(f["foto"] for f in cx.execute(
+                "SELECT foto FROM mensajes WHERE chat_id=? AND mio=0 AND foto IS NOT NULL AND cuando>=? ORDER BY cuando DESC LIMIT ?",
+                (chat, iso(self.reloj() - timedelta(days=7)), limite))))
+
+    def es_foto_de(self, chat: int, sha: str) -> bool:
+        with self._conexion() as cx:
+            return cx.execute("SELECT 1 FROM mensajes WHERE chat_id=? AND foto=? LIMIT 1", (chat, sha)).fetchone() is not None
+
+    # -- ideas -----------------------------------------------------------------------------
+
+    def ideas(self, estado: str = "nueva", limite: int = 30) -> list[dict]:
+        with self._conexion() as cx:
+            filas = [dict(f) | {"chats": json.loads(f["chats"])} for f in cx.execute("SELECT * FROM ideas WHERE estado=?", (estado,))]
+        return sorted(filas, key=lambda x: (-len(x["chats"]), -x["id"]))[:limite]
+
+    def decidir_idea(self, id: int, estado: str) -> None:
+        with self.tx() as cx:
+            if estado not in ("nueva", "guardada", "descartada") or not cx.execute(
+                    "UPDATE ideas SET estado=?, actualizado=? WHERE id=?", (estado, self.ahora(), id)).rowcount:
+                raise NoExiste("Esa idea no existe.")
+
+    # -- lo que lee el agente --------------------------------------------------------------
+
+    _POR_LEER = "FROM mensajes m JOIN chats c ON c.id=m.chat_id WHERE m.id>c.leido_hasta AND m.borrado=0"
+
+    def cuantos_por_leer(self) -> int:
+        with self._conexion() as cx:
+            return cx.execute(f"SELECT count(DISTINCT c.id) {self._POR_LEER}").fetchone()[0]
+
+    def armar_lectura(self) -> list[dict]:
+        """Los próximos chats por leer, primero los que se movieron hoy. Devuelve [{chat, desde, hasta}]."""
+        with self._conexion() as cx:
+            r = []
+            for c in cx.execute(f"SELECT c.id, c.leido_hasta {self._POR_LEER} GROUP BY c.id ORDER BY max(m.cuando) DESC LIMIT ?",
+                                (CHATS_POR_LECTURA,)).fetchall():
+                hasta = cx.execute("SELECT max(id) FROM (SELECT id FROM mensajes WHERE chat_id=? AND id>? ORDER BY id LIMIT ?)",
+                                   (c["id"], c["leido_hasta"], MENSAJES_POR_CHAT)).fetchone()[0]
+                r.append({"chat": c["id"], "desde": c["leido_hasta"], "hasta": hasta})
+        return r
+
+    def lectura(self, lote: list[dict]) -> dict:
+        """Lo que se le manda al agente: sin teléfonos, sin el nombre del contacto y con los números largos tapados."""
+        r, fotos = [], []
+        with self._conexion() as cx:
+            for x in lote:
+                nuevos = cx.execute("SELECT * FROM mensajes WHERE chat_id=? AND id>? AND id<=? AND borrado=0 ORDER BY cuando, id",
+                                    (x["chat"], x["desde"], x["hasta"])).fetchall()
+                antes = cx.execute("SELECT * FROM (SELECT * FROM mensajes WHERE chat_id=? AND id<=? AND borrado=0 ORDER BY cuando DESC, "
+                                   "id DESC LIMIT ?) ORDER BY cuando, id", (x["chat"], x["desde"], CONTEXTO)).fetchall()
+                abiertas = [f"{TIPOS[f['tipo']][0]}: {tapar(f['detalle'])}" for f in cx.execute(
+                    "SELECT tipo, detalle FROM propuestas WHERE chat_id=? ORDER BY id DESC LIMIT 5", (x["chat"],))]
+                linea = cx.execute("SELECT l.nombre FROM lineas l JOIN chats c ON c.linea=l.id WHERE c.id=?", (x["chat"],)).fetchone()[0]
+                r.append({"chat": x["chat"], "linea": linea, "ya_leidos": [self._para_agente(m) for m in antes],
+                          "mensajes": [self._para_agente(m) for m in nuevos], "pedidos_ya_propuestos": abiertas})
+                fotos += [(m["cuando"], m["id"], x["chat"], m["foto"]) for m in nuevos if m["foto"]]
+        return {"chats": r, "fotos": [{"mensaje": m, "chat": c, "sha": s} for _, m, c, s in sorted(fotos, reverse=True)[:FOTOS_POR_LECTURA]]}
+
+    def _para_agente(self, m) -> dict:
+        d = {"n": m["id"], "de": "tienda" if m["mio"] else "cliente",
+             "cuando": f"{desde_iso(m['cuando']).astimezone(self.tz):%Y-%m-%d %H:%M}"}
+        if m["tipo"] != "text":
+            d["tipo"] = NOMBRE_TIPO.get(m["tipo"], "Mensaje").lower()
+        if m["texto"]:
+            d["texto"] = tapar(m["texto"])[:1500]
+        if m["anuncio"]:
+            d["vino_por_el_anuncio"] = m["anuncio"]
+        return d
+
+    def ideas_para_agente(self) -> dict:
+        def corta(x):
+            return {"idea": x["id"], "clase": x["clase"], "titulo": x["titulo"], "chats": len(x["chats"])}
+        return {"ideas_que_ya_hay": [corta(x) for e in ("guardada", "nueva") for x in self.ideas(e, 25)],
+                "ideas_descartadas_no_repetir": [x["titulo"] for x in self.ideas("descartada", 25)]}
+
+    def guardar_lectura(self, tarea_id: int, lote: list[dict], leidos: list[dict], ideas: list[dict]) -> str:
+        """Todo o nada. Los pedidos quedan propuestos: los anota una persona."""
+        hoy, hasta = self.reloj().astimezone(self.tz).date(), {x["chat"]: x["hasta"] for x in lote}
+        vistos = [x["chat"] for x in leidos]
+        if sorted(vistos) != sorted(hasta):
+            faltan = sorted(set(hasta) - set(vistos))
+            raise Conflicto(f"Poné cada chat de la tarea una sola vez. Faltan: {faltan or 'ninguno'}. "
+                            f"Sobran o se repiten: {sorted(x for x in set(vistos) if x not in hasta or vistos.count(x) > 1) or 'ninguno'}.")
+        with self.tx() as cx:
+            if cx.execute("SELECT 1 FROM lecturas WHERE tarea_id=?", (tarea_id,)).fetchone():
+                return "Ya estaba entregada."
+            pedidos = viejos = mensajes = 0
+            if any(cx.execute("SELECT leido_hasta FROM chats WHERE id=?", (x["chat"],)).fetchone()[0] > x["desde"] for x in lote):
+                raise Conflicto("Esos chats ya se leyeron en otra tarea. No hace falta entregar nada: usá fallar_tarea.")
+            for x in leidos:
+                rango = (x["chat"], next(y["desde"] for y in lote if y["chat"] == x["chat"]), hasta[x["chat"]])
+                n, ultimo = cx.execute("SELECT count(*), max(cuando) FROM mensajes WHERE chat_id=? AND id>? AND id<=?", rango).fetchone()
+                mensajes += n
+                cuando = ultimo or self.ahora()
+                cx.execute("INSERT INTO temas (chat_id, tema, resumen, estado, cuando) VALUES (?,?,?,?,?)",
+                           (x["chat"], x["tema"], " ".join(x["pidio"].split())[:200], x["estado"], cuando))
+                cx.execute("UPDATE chats SET leido_hasta=max(leido_hasta, ?), resuelto_hasta=max(resuelto_hasta, ?) WHERE id=?",
+                           (hasta[x["chat"]], hasta[x["chat"]] if x["estado"] in RESUELTOS else 0, x["chat"]))
+                if x.get("pedido"):
+                    if desde_iso(cuando) < self.reloj() - RECIENTE:
+                        viejos += 1
+                    else:
+                        self._proponer(cx, x["chat"], x["pedido"], rango, hoy)
+                        pedidos += 1
+            nuevas = sum(self._guardar_idea(cx, x, hasta) for x in ideas)
+            cx.execute("INSERT INTO lecturas VALUES (?,?,?,?)", (tarea_id, len(lote), mensajes, self.ahora()))
+        return (f"Entregado: {len(lote)} chats, {pedidos} pedidos propuestos, {nuevas} ideas nuevas."
+                + (f" {viejos} pedidos no se guardaron porque son de hace más de {RECIENTE.days} días." if viejos else ""))
+
+    def _proponer(self, cx, chat: int, p: dict, rango: tuple, hoy: date) -> None:
+        dia, hora = p.get("dia") or "", p.get("hora") or ""
+        if dia:
+            try:
+                if not hoy <= date.fromisoformat(dia) <= hoy + timedelta(days=366):
+                    raise ValueError
+            except ValueError:
+                raise Conflicto(f"El día {dia!r} del pedido del chat {chat} no sirve: va como AAAA-MM-DD, de hoy ({hoy}) en adelante. "
+                                "Si el cliente no lo dijo, dejalo vacío.") from None
+        if hora and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", hora):
+            raise Conflicto(f"La hora {hora!r} va como HH:MM, de 00:00 a 23:59.")
+        campos = {c.clave for c in TIPOS[p["tipo"]][2]}
+        datos = {k: " ".join(str(v).split())[:300] for k, v in (p.get("datos") or {}).items() if k in campos and str(v).strip()}
+        pruebas = [f[0] for f in cx.execute("SELECT id FROM mensajes WHERE chat_id=? AND id>? AND id<=?", rango)
+                   if f[0] in set(p.get("mensajes") or [])]
+        if not pruebas:
+            raise Conflicto(f"El pedido del chat {chat} necesita los números de los mensajes donde el cliente lo pidió.")
+        cx.execute("INSERT INTO propuestas (chat_id, tipo, detalle, dia, hora, datos, mensajes, creado) VALUES (?,?,?,?,?,?,?,?)",
+                   (chat, p["tipo"], p["detalle"].strip()[:1500], dia, hora if dia else "", json.dumps(datos, ensure_ascii=False),
+                    json.dumps(pruebas), self.ahora()))
+
+    def _guardar_idea(self, cx, x: dict, lote: dict[int, int]) -> int:
+        chats = set(x["chats"])
+        if not chats or not chats <= set(lote):
+            raise Conflicto(f"La idea «{x['titulo'][:60]}» tiene que decir en qué chats de esta tarea se ve.")
+        if x.get("suma_a"):
+            f = cx.execute("SELECT * FROM ideas WHERE id=?", (x["suma_a"],)).fetchone()
+            if not f:
+                raise Conflicto(f"No hay una idea {x['suma_a']}. Dejá suma_a vacío si es nueva.")
+            cx.execute("UPDATE ideas SET chats=?, actualizado=? WHERE id=?",
+                       (json.dumps(sorted(chats | set(json.loads(f["chats"])))), self.ahora(), f["id"]))
+            return 0
+        if len(chats) < 2:
+            raise Conflicto(f"La idea «{x['titulo'][:60]}» se ve en un solo chat. Hacen falta 2 o más: un caso puede ser casualidad.")
+        cx.execute("INSERT INTO ideas (clase, titulo, detalle, respuesta, chats, creado, actualizado) VALUES (?,?,?,?,?,?,?)",
+                   (x["clase"], " ".join(x["titulo"].split())[:140], x["detalle"].strip()[:600], (x.get("respuesta") or "").strip()[:800],
+                    json.dumps(sorted(chats)), self.ahora(), self.ahora()))
+        return 1
+
+    def para_redactor(self) -> dict:
+        """Lo que piden por WhatsApp, en números y sin datos de nadie: sirve para elegir de qué publicar."""
+        temas = [f"{TEMAS.get(t, t)}: {n} clientes" for t, n in self.temas(30) if t != "consulta"][:6]
+        ventas = [f"{x['titulo']}. {x['detalle']}" for x in self.ideas("guardada") if x["clase"] == "venta"][:5]
+        return {"piden_por_whatsapp": temas, "oportunidades_de_venta": ventas} if temas or ventas else {}

@@ -12,9 +12,10 @@ from .html import Html, h
 from .pedidos import Pedidos
 
 HACIENDO = {"investigar": "Buscando ideas", "escribir": "Escribiendo", "imagen": "Haciendo la imagen",
-            "criticar": "Buscando errores", "video": "Armando el video", "analizar": "Sacando cuentas"}
+            "criticar": "Buscando errores", "video": "Armando el video", "analizar": "Sacando cuentas",
+            "atender": "Leyendo chats"}
 HECHO = {"investigar": "Ideas listas", "escribir": "Texto listo", "imagen": "Imagen lista", "criticar": "Ya la revisé",
-         "video": "Video listo", "analizar": "Reglas nuevas"}
+         "video": "Video listo", "analizar": "Reglas nuevas", "atender": "Chats leídos"}
 ORDEN = ("reservada", "fallida", "lista", "hecha")  # si tiene varias tareas, se muestra lo más urgente
 ANIMO = {"reservada": "trabaja", "fallida": "falla", "lista": "espera", "hecha": "hecho"}
 
@@ -38,6 +39,8 @@ def _agente(rol: str, tareas: list[dict], con_direccion: bool, encendida: bool, 
         return {"estado": ANIMO[estado], "dice": dice, "detalle": detalle or "", "borrador": borrador}
     if not con_direccion:
         dice = "Falta conectarlo"
+    elif rol == "atencion":  # no depende del trabajo diario
+        dice = "Sin chats nuevos"
     elif not encendida:
         dice = "Descansando"
     elif rol == "analista" and ahora.weekday():
