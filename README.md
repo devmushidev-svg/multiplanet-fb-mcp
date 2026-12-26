@@ -20,7 +20,7 @@ Dos páginas: `tocoa` (por defecto) y `floristeria`. Las herramientas de publica
 | `posts_recientes` / `info_pagina` | Consultas |
 | `reels_recientes` / `estadisticas_reel` / `resumen_reels` | Estadísticas de Reels (solo lectura): reproducciones, alcance, tiempo visto, retención, reacciones, comentarios+compartidos y seguidores ganados. `resumen_reels` compara los últimos y ordena por fecha, reproducciones, alcance o tiempo visto |
 
-Con el panel encendido hay siete más (ver [Panel de publicaciones](#panel-de-publicaciones)).
+Con el panel encendido hay siete más (ver [Panel](#panel-pedidos-y-publicaciones)).
 
 Páginas web del servidor: `/subir/<MCP_SECRET>` (subir fotos y videos a la bandeja), `/privacidad`
 (la exige Meta para el modo Live) y `/salud`.
@@ -143,7 +143,7 @@ bandeja o agregala desde **Corregir**.
 
 ### Trabajo diario de los agentes
 
-En **Agentes** (arriba en el panel) se enciende el trabajo diario y se crea una dirección para cada agente. Viene
+En **Agentes** (en el menú del panel) se enciende el trabajo diario y se crea una dirección para cada agente. Viene
 apagado. Con él encendido, el servidor crea las tareas a las 4:50 a. m. y las va pasando:
 
 investigar → escribir (una por página) → hacer imagen → revisar → **Por aprobar** → una persona
@@ -232,6 +232,20 @@ carpeta `data`.
 compu con `ipconfig` y abrí `http://ESA_IP:8000/panel`. Sin HTTPS la contraseña viaja sin cifrar: usá una de prueba.
 
 En Linux o Mac es igual, con `python3 -m venv venv`, `venv/bin/python` y `export VARIABLE=valor`.
+
+### La oficina en 3D y los dibujos
+
+La oficina de **Hoy** muestra lo que está haciendo cada agente de verdad (`/panel/oficina.json`, solo lectura y solo para el
+dueño). «Ver un día» es un ejemplo: no crea ni cambia nada. Sin 3D o sin JavaScript queda un dibujo fijo con los mismos enlaces.
+
+El servidor no necesita Node: `panel/estaticos` ya trae todo hecho. Para cambiar la oficina o los dibujos:
+
+```bash
+cd arte && npm ci && npm run construir   # la oficina (Three.js, licencia MIT)
+npm run dibujos                          # íconos, retratos y fotos de ejemplo; necesita Playwright con Chromium
+```
+
+Las letras Gabarito y Figtree son libres (SIL OFL, en `panel/estaticos/fuentes`).
 
 ### Pruebas automáticas
 

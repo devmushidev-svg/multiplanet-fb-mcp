@@ -7,7 +7,7 @@ from collections.abc import Callable
 from datetime import date, datetime
 
 from starlette.requests import Request
-from starlette.responses import FileResponse
+from starlette.responses import FileResponse, JSONResponse
 
 from . import vistas
 from .cola import Cola
@@ -51,6 +51,11 @@ def registrar(sitio: Sitio, almacen: Almacen, publicador: Publicador, cola: Cola
         if not sesion["dueno"]:
             return ir("/panel/pedidos")
         return pagina(ver.hoy(sesion, aviso_de(request, sesion)))
+
+    @ruta("/panel/oficina.json", ["GET"])
+    async def oficina(request, sesion):
+        """Lo que la oficina pregunta cada tantos segundos para moverse. Solo lectura."""
+        return JSONResponse(ver.oficina())
 
     @ruta("/panel/borradores", ["GET"])
     async def borradores(request, sesion):

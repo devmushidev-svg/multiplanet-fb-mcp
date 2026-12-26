@@ -6,16 +6,16 @@ export const CIERRE = 75;
 
 // Los mismos colores que cada página tiene en el panel.
 const COLORES = {
-  tocoa: { fondo: "#1f5a96", claro: "#e2edf8" },
-  floristeria: { fondo: "#8f1550", claro: "#f8e3ec" },
+  tocoa: { fondo: "#3a5fe0", claro: "#dfe8ff" },
+  floristeria: { fondo: "#c4255a", claro: "#ffe0ea" },
 };
 // Facebook tapa con sus botones el 14 % de arriba y el 35 % de abajo de un reel: el texto va siempre entre medio.
 const TOPE = 270;
 const PISO = 1250;
 
 const espera = delayRender("Cargando la letra");
-Promise.all([["Bricolage", "bricolage.woff2"], ["Atkinson", "atkinson.woff2"]].map(async ([nombre, archivo]) => {
-  const letra = new FontFace(nombre, `url(${staticFile(archivo)})`, { weight: "200 800" });
+Promise.all([["Gabarito", "gabarito.woff2", "400 900"], ["Figtree", "figtree.woff2", "300 900"]].map(async ([nombre, archivo, weight]) => {
+  const letra = new FontFace(nombre, `url(${staticFile(archivo)})`, { weight });
   document.fonts.add(await letra.load());
 })).then(() => continueRender(espera));
 
@@ -27,7 +27,7 @@ const Frase = ({ texto, color, fondo }) => {
   const f = useCurrentFrame();
   const sale = interpolate(f, [POR_FRASE - 8, POR_FRASE], [1, 0], suave);
   return (
-    <div style={{ font: `800 ${tamano(texto)}px/1.06 Bricolage`, letterSpacing: "-0.03em", color, opacity: sale, textWrap: "balance" }}>
+    <div style={{ font: `800 ${tamano(texto)}px/1.06 Gabarito`, letterSpacing: "-0.03em", color, opacity: sale, textWrap: "balance" }}>
       {texto.split(" ").map((palabra, i) => {
         const t = interpolate(f, [2 + i * 3, 14 + i * 3], [0, 1], suave);
         return (
@@ -68,8 +68,8 @@ const Cierre = ({ nombre, color }) => {
   return (
     <AbsoluteFill style={{ background: color.fondo, color: "#fff", transform: `translateY(${(1 - entra) * 100}%)` }}>
       <div style={{ position: "absolute", left: 80, right: 80, top: 560, opacity: texto, transform: `translateY(${(1 - texto) * 40}px)` }}>
-        <div style={{ font: "800 124px/1.02 Bricolage", letterSpacing: "-0.035em" }}>{nombre}</div>
-        <div style={{ font: "500 60px/1.25 Atkinson", marginTop: 44 }}>Escribinos por mensaje</div>
+        <div style={{ font: "800 124px/1.02 Gabarito", letterSpacing: "-0.035em" }}>{nombre}</div>
+        <div style={{ font: "500 60px/1.25 Figtree", marginTop: 44 }}>Escribinos por mensaje</div>
       </div>
     </AbsoluteFill>
   );

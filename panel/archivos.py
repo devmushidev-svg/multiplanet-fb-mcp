@@ -1,0 +1,43 @@
+"""Los archivos fijos del panel: estilos, letras, dibujos y la oficina en 3D. Cada enlace lleva la huella del archivo,
+así el celular lo guarda para siempre y baja uno nuevo solo cuando cambió."""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import re
+from functools import cache
+from pathlib import Path
+
+from .cola import ROLES
+
+CARPETA = Path(__file__).parent / "estaticos"
+DIBUJOS = ("impresion", "documento", "topper", "papeleria", "detalle", "globos", "flores", "otro", "calcular", "calendario",
+           "resultados", "productos", "actividad", "publicaciones", "buscar", "bien", "ajustes", "regla")
+_LUGAR = {"panel.css": "panel.css", "panel.js": "panel.js", "oficina.js": "oficina.js.gz",
+          **{f"{n}.woff2": f"fuentes/{n}.woff2" for n in ("gabarito", "figtree")},
+          **{f"{n}.webp": f"dibujos/{n}.webp" for n in (*DIBUJOS, *ROLES, "oficina-dia", "oficina-noche")}}
+_TIPO = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2", ".webp": "image/webp"}
+
+
+@cache
+def leer(nombre: str) -> tuple[bytes, str, bool] | None:
+    """(contenido, tipo, si va comprimido). None si no es un archivo del panel."""
+    if nombre not in _LUGAR:
+        return None
+    contenido = (CARPETA / _LUGAR[nombre]).read_bytes()
+    if nombre == "panel.css":  # las letras y dibujos que pide la hoja de estilos también llevan su huella
+        contenido = re.sub(rb"url\(([\w-]+\.\w+)\)", lambda m: f"url({url(m[1].decode())})".encode(), contenido)
+    return contenido, _TIPO[Path(nombre).suffix], _LUGAR[nombre].endswith(".gz")
+
+
+def abrir(nombre: str, acepta_gzip: bool) -> tuple[bytes, str, bool] | None:
+    archivo = leer(nombre)
+    if archivo and archivo[2] and not acepta_gzip:
+        return gzip.decompress(archivo[0]), archivo[1], False
+    return archivo
+
+
+@cache
+def url(nombre: str) -> str:
+    return f"/panel/estatico/{nombre}?v={hashlib.sha256(leer(nombre)[0]).hexdigest()[:10]}"

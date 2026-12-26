@@ -109,7 +109,7 @@ def test_un_dia_completo_por_http(web, caminos, monkeypatch):
     assert llamar(web, caminos["critico"], "entregar_critica", tarea_id=id, veredicto="pasa", fallas=[])[0]
     b = server.PANEL.almacen.listar(("pendiente",))[0]
     detalle = web.get(f"/panel/borradores/{b['id']}").text
-    assert "no encontró errores" in detalle and "<b>a todos" not in detalle
+    assert "no encontré errores" in detalle and "<b>a todos" not in detalle
     assert "Terminó: revisar" in web.get("/panel/actividad").text and "Ver paso por paso" in web.get("/panel").text
 
 

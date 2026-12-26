@@ -2,42 +2,19 @@
 
 from __future__ import annotations
 
-import io
+import json
 import secrets
 from datetime import timedelta
+from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
-
+from .cola import ROLES, Cola
 from .datos import Almacen, iso
 from .pedidos import Pedidos
 
 
-def _dibujo(tema: str, fondo: str, color: str) -> bytes:
-    im = Image.new("RGB", (1200, 1200), fondo)
-    d = ImageDraw.Draw(im)
-    if tema == "flores":
-        for x, y in ((420, 430), (780, 430), (600, 300), (600, 560)):
-            d.line((x, y, 600, 1000), fill="#3f7d52", width=16)
-        for x, y in ((420, 430), (780, 430), (600, 300), (600, 560)):
-            for dx, dy in ((-62, 0), (62, 0), (0, -62), (0, 62)):
-                d.ellipse((x + dx - 62, y + dy - 62, x + dx + 62, y + dy + 62), fill=color)
-            d.ellipse((x - 38, y - 38, x + 38, y + 38), fill="#f6d36b")
-        d.polygon(((470, 760), (730, 760), (640, 1010), (560, 1010)), fill="#ffffff")
-    elif tema == "globos":
-        for x, y, c in ((400, 420, color), (790, 400, "#f6b73c"), (600, 290, "#ffffff")):
-            d.line((x, y + 150, 600, 1000), fill="#5b6472", width=6)
-            d.ellipse((x - 135, y - 165, x + 135, y + 165), fill=c)
-    else:  # regalo
-        d.rectangle((330, 480, 870, 960), fill=color)
-        d.rectangle((290, 400, 910, 510), fill=color, outline=fondo, width=8)
-        d.rectangle((560, 400, 640, 960), fill="#f6d36b")
-        d.ellipse((430, 270, 600, 410), outline="#f6d36b", width=36)
-        d.ellipse((600, 270, 770, 410), outline="#f6d36b", width=36)
-    d.rectangle((0, 1070, 1200, 1200), fill="#17212b")
-    d.text((600, 1135), "FOTO DE EJEMPLO", fill="#ffffff", anchor="mm", font=ImageFont.load_default(58))
-    buf = io.BytesIO()
-    im.save(buf, "JPEG", quality=88)
-    return buf.getvalue()
+def _foto(tema: str) -> bytes:
+    """Imágenes en 3D hechas para probar (arte/dibujar.mjs). No son productos de la tienda."""
+    return (Path(__file__).parent / "ejemplos" / f"{tema}.jpg").read_bytes()
 
 
 def cargar(a: Almacen) -> bool:
@@ -46,8 +23,7 @@ def cargar(a: Almacen) -> bool:
         return False
     ahora = a.reloj()
     hoy = ahora.astimezone(a.tz).date()
-    flores, globos, regalo = (a.guardar_foto(_dibujo(*x)) for x in (
-        ("flores", "#fbe9ef", "#c93f6e"), ("globos", "#dcecf7", "#2f6fb5"), ("regalo", "#eaf3e6", "#a03a3a")))
+    flores, globos, regalo = (a.guardar_foto(_foto(x)) for x in ("flores", "globos", "regalo"))
     ramo = a.guardar_producto("[EJEMPLO] Ramo de rosas", 111_00, flores, es_ejemplo=True)
     globo = a.guardar_producto("[EJEMPLO] Arreglo de globos", 222_00, globos, es_ejemplo=True)
     caja = a.guardar_producto("[EJEMPLO] Caja sorpresa", 333_00, regalo, hasta=(hoy - timedelta(days=2)).isoformat(),
@@ -122,7 +98,7 @@ def cargar_pedidos(p: Pedidos) -> bool:
 
     topper = crear("topper", "Ana", 1, "15:00", datos={"nombre": "Sofía", "edad": "5", "tema": "Mariposas"},
                    precio_centavos=111_00, enlace="https://example.com/idea")
-    p.agregar_foto(topper, _dibujo("flores", "#fbe9ef", "#c93f6e"), "referencia", yo)
+    p.agregar_foto(topper, _foto("flores"), "referencia", yo)
     paso(crear("impresion", "Colegio", 0, "17:00", detalle="Guías de matemática, engrapadas", precio_centavos=222_00))
     globos = crear("globos", "Don Luis", -1, "10:00", detalle="Arco dorado y blanco para graduación", precio_centavos=333_00)
     p.pagar(globos, 111_00, "Transferencia", yo, secrets.token_urlsafe(16))
@@ -134,4 +110,30 @@ def cargar_pedidos(p: Pedidos) -> bool:
     for nombre, desde, centavos in (("Ejemplo: carta en negro", 1, 111), ("Ejemplo: carta en negro", 50, 99),
                                     ("Ejemplo: carta a color", 1, 999)):
         p.guardar_tarifa(nombre, desde, centavos)
+    return True
+
+
+def cargar_dia(cola: Cola) -> bool:
+    """Un día de trabajo a medias, para que la oficina se vea viva al probar (lo pide probar.sh). Las direcciones que crea
+    no las conoce nadie: ningún agente de verdad puede entrar con ellas."""
+    a, dia = cola.a, cola.hoy()
+    if not a.simulado or cola.tareas():
+        return False
+    cola.encender(True, "Ejemplo")
+    for rol in ROLES:
+        cola.nueva_direccion(rol, "Ejemplo")
+    por_texto = {b["texto"].split()[1]: b for b in a.listar(("pendiente", "borrador"))}
+    rosas, caja, nueva = (por_texto.get(x) for x in ("Rosas", "La", "Texto"))
+    pasos = [("investigar", None, None, "hecha", {}), ("escribir", "floristeria", rosas, "hecha", {}),
+             ("imagen", "floristeria", rosas, "hecha", {}), ("criticar", "floristeria", rosas, "hecha", {"fallas": []}),
+             ("escribir", "tocoa", nueva, "hecha", {}), ("imagen", "tocoa", nueva, "reservada", None),
+             ("criticar", "tocoa", caja, "reservada", None), ("video", "floristeria", None, "reservada", None),
+             ("analizar", None, None, "lista", None)]
+    ahora, limite = a.ahora(), iso(a.reloj() + timedelta(days=1))
+    with a.tx() as cx:
+        for tipo, pagina, b, estado, salida in pasos:
+            cx.execute("INSERT INTO tareas (clave, dia, tipo, pagina, borrador_id, version, salida, estado, limite, creado, actualizado) "
+                       "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                       (f"{dia}:{tipo}:{pagina or ''}:0", dia, tipo, pagina, b and b["id"], b and b["version"],
+                        json.dumps(salida) if salida is not None else None, estado, limite, ahora, ahora))
     return True

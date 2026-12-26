@@ -25,9 +25,15 @@ venv/bin/python - <<'PY'
 import os
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from panel.demo import cargar_pedidos
+from panel import demo
+from panel.cola import Cola
+from panel.datos import Almacen
 from panel.pedidos import Pedidos
-cargar_pedidos(Pedidos(Path(os.environ["DATA_DIR"]), ZoneInfo("America/Tegucigalpa")))
+carpeta, tz = Path(os.environ["DATA_DIR"]), ZoneInfo("America/Tegucigalpa")
+almacen = Almacen(carpeta, tz, True)
+demo.cargar(almacen)
+demo.cargar_dia(Cola(almacen))
+demo.cargar_pedidos(Pedidos(carpeta, tz))
 PY
 printf '\n  Abrí:        %s\n  Usuario:     prueba\n  Contraseña:  %s\n\n  Se apaga con Ctrl+C.\n\n' "$ENLACE" "$CLAVE"
 exec venv/bin/python server.py > "$DATA_DIR/servidor.log" 2>&1

@@ -7,24 +7,20 @@ import hmac
 import logging
 import secrets
 from collections.abc import Awaitable, Callable
-from pathlib import Path
 from urllib.parse import urlsplit
 
 from mcp.server.fastmcp import FastMCP
 from starlette.requests import Request
-from starlette.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, RedirectResponse, Response
 
-from . import marco
+from . import archivos, marco
 from .acceso import DURACION, Acceso, Bloqueado
 from .datos import Conflicto, NoExiste
 
-ESTATICOS = Path(__file__).parent / "estaticos"
-ARCHIVOS = {"panel.css": "text/css", "panel.js": "text/javascript",
-            "bricolage.woff2": "font/woff2", "atkinson.woff2": "font/woff2"}
 MAX_CUERPO = 60 * 1024 * 1024
 CABECERAS = {
     "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'self'; "
-                               "font-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; "
+                               "font-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; "
                                "base-uri 'none'",
     "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
     "Referrer-Policy": "same-origin", "Cache-Control": "no-store",
@@ -87,11 +83,12 @@ class Sitio:
                 try:
                     r = await self._atender(fn, request, publica, equipo, maximo)
                 except Prohibido:
-                    r = pagina(marco.mensaje("No se pudo", "La página venció. Volvé a abrirla e intentá otra vez."), 403)
+                    r = pagina(marco.mensaje("No se pudo", "La página venció. Volvé a abrirla e intentá otra vez.",
+                                             self.vista.hora()), 403)
                 except NoExiste as e:
-                    r = pagina(marco.mensaje("No está", str(e)), 404)
+                    r = pagina(marco.mensaje("No está", str(e), self.vista.hora()), 404)
                 except Conflicto as e:
-                    r = pagina(marco.mensaje("No se pudo", str(e)), 409)
+                    r = pagina(marco.mensaje("No se pudo", str(e), self.vista.hora()), 409)
                 for k, v in CABECERAS.items():
                     r.headers.setdefault(k, v)
                 return r
@@ -109,7 +106,8 @@ class Sitio:
             return ir("/panel/entrar")
         if not (sesion["dueno"] or equipo):
             return ir("/panel/pedidos") if request.method == "GET" else pagina(
-                marco.mensaje("Eso lo hace el dueño", "Tu usuario solo puede trabajar con pedidos."), 403)
+                marco.mensaje("Eso lo hace el dueño", "Tu usuario solo puede trabajar con pedidos.",
+                              self.vista.hora()), 403)
         if request.method != "POST":
             return await fn(request, sesion)
         form = await self.leer_form(request, maximo)
@@ -124,7 +122,7 @@ class Sitio:
 
     def _pantalla_entrar(self, error: str = "", codigo: int = 200) -> Response:
         token = secrets.token_urlsafe(24)
-        r = pagina(marco.entrar(token, error), codigo)
+        r = pagina(marco.entrar(token, error, self.vista.hora()), codigo)
         self._poner_cookie(r, self.cookie_previa, token, 3600)
         return r
 
@@ -160,9 +158,10 @@ class Sitio:
 
         @self.ruta("/panel/estatico/{nombre}", ["GET"], publica=True)
         async def estatico(request):
-            nombre = request.path_params["nombre"]
-            if nombre not in ARCHIVOS:
+            gz = "gzip" in request.headers.get("accept-encoding", "")
+            if not (archivo := archivos.abrir(request.path_params["nombre"], gz)):
                 raise NoExiste("Ese archivo no existe.")
-            fuente = nombre.endswith(".woff2")
-            return FileResponse(ESTATICOS / "fuentes" / nombre if fuente else ESTATICOS / nombre, media_type=ARCHIVOS[nombre],
-                                headers={"Cache-Control": "public, max-age=31536000" if fuente else "no-cache"})
+            contenido, tipo, comprimido = archivo
+            return Response(contenido, media_type=tipo, headers={
+                "Cache-Control": "public, max-age=31536000, immutable" if "v" in request.query_params else "no-cache",
+                "Vary": "Accept-Encoding", **({"Content-Encoding": "gzip"} if comprimido else {})})

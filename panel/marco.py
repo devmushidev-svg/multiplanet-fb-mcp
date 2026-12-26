@@ -5,8 +5,10 @@ from __future__ import annotations
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from .archivos import url
 from .datos import MESES, desde_iso, hora_12
 from .html import Html, h
+from .oficina import hora_del_cielo
 
 DIAS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 _TRAZOS = {
@@ -19,6 +21,7 @@ _TRAZOS = {
     "calcular": '<rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M8.5 7.5h7M8.5 12h.01M12 12h.01'
                 'M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01"/>',
     "ajustes": '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+    "publicar": '<path d="M4 12 20 5l-4.5 15-3.8-6.2z"/><path d="M20 5l-8.3 8.8"/>',
     "buscar": '<circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/>',
     "mas": '<path d="M12 5v14M5 12h14"/>',
     "atras": '<path d="m14 6-6 6 6 6"/>',
@@ -49,21 +52,32 @@ def icono(nombre: str) -> Html:
     return Html(f'<svg class="i" viewBox="0 0 24 24" aria-hidden="true">{_TRAZOS[nombre]}</svg>')
 
 
-def documento(titulo: str, cuerpo, refrescar: bool = False, clase: str | None = None) -> Html:
+COLOR = {"alba": "#ffb08f", "dia": "#6fd0ea", "tarde": "#ff9a7d", "noche": "#1d1a4b"}
+
+
+def dibujo(nombre: str, clase: str = "dibujo") -> Html:
+    """Un objeto en 3D ya dibujado (arte/dibujar.mjs). Adorna: el texto de al lado siempre dice lo mismo."""
+    return h("img", src=url(f"{nombre}.webp"), alt="", width=160, height=160, class_=clase)
+
+
+def documento(titulo: str, cuerpo, refrescar: bool = False, clase: str | None = None, hora: str = "dia",
+              guiones: tuple = ()) -> Html:
     return Html("<!doctype html>" + h(
         "html",
         h("head", h("meta", charset="utf-8"),
           h("meta", name="viewport", content="width=device-width,initial-scale=1,viewport-fit=cover"),
-          h("meta", name="robots", content="noindex"), h("meta", name="theme-color", content="#8f1550"),
+          h("meta", name="robots", content="noindex"), h("meta", name="theme-color", content=COLOR[hora]),
           refrescar and h("meta", http_equiv="refresh", content="5"),
           h("title", f"{titulo} · Multiplanet"),
-          h("link", rel="icon", href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E"
-                                     "%3Crect width='8' height='8' rx='2' fill='%238f1550'/%3E%3Ccircle cx='4' cy='4' r='2' "
-                                     "fill='white'/%3E%3C/svg%3E"),
-          h("link", rel="preload", href="/panel/estatico/bricolage.woff2", as_="font", type="font/woff2", crossorigin=True),
-          h("link", rel="stylesheet", href="/panel/estatico/panel.css"),
-          h("script", src="/panel/estatico/panel.js", defer=True)),
-        h("body", cuerpo, class_=clase), lang="es"))
+          h("link", rel="icon", type="image/webp", href=url("investigador.webp")),
+          h("link", rel="preload", href=url("gabarito.woff2"), as_="font", type="font/woff2", crossorigin=True),
+          h("link", rel="stylesheet", href=url("panel.css")),
+          h("script", src=url("panel.js"), defer=True),
+          (h("script", type="module", src=url(g)) for g in guiones)),
+        h("body", cuerpo, class_=f"cielo-{hora}" + (f" {clase}" if clase else "")), lang="es"))
+
+
+_dibujo = dibujo
 
 
 def csrf(sesion: dict) -> Html:
@@ -81,7 +95,7 @@ def nota(clase: str, *texto, **attrs) -> Html:
 
 def vacio(titulo: str, *sigue, dibujo: str = "bien") -> Html:
     """Una pantalla vacía dice cómo está todo y qué sigue."""
-    return h("div", icono(dibujo), h("p", titulo), sigue and h("div", *sigue), class_="vacio")
+    return h("div", _dibujo(dibujo), h("p", titulo), sigue and h("div", *sigue), class_="vacio")
 
 
 class Marco:
@@ -96,13 +110,28 @@ class Marco:
     def _todo(self, sesion: dict) -> bool:
         return self.con_publicaciones and sesion["dueno"]
 
-    def _secciones(self, sesion: dict) -> list[tuple[str, str, str]]:
+    def hora(self) -> str:
+        return hora_del_cielo(self.reloj().astimezone(self.tz))
+
+    def _secciones(self, sesion: dict) -> list[tuple[str, str, str, str]]:
+        """(clave, nombre, ruta, clase). En el celular caben cuatro y el botón «+»; en la compu se ven todas."""
         if self._todo(sesion):
-            return [("hoy", "Hoy", "/panel"), ("pedidos", "Pedidos", "/panel/pedidos"),
-                    ("publicaciones", "Publicaciones", "/panel/borradores"),
-                    ("calendario", "Calendario", "/panel/calendario"), ("resultados", "Resultados", "/panel/resultados")]
-        return [("pedidos", "Pedidos", "/panel/pedidos"), ("nuevo", "Anotar", "/panel/pedidos/nuevo"),
-                ("calcular", "Calcular", "/panel/calcular")]
+            return [("hoy", "Hoy", "/panel", ""), ("pedidos", "Pedidos", "/panel/pedidos", ""),
+                    ("publicaciones", "Publicaciones", "/panel/borradores", ""),
+                    ("calendario", "Calendario", "/panel/calendario", "solo-compu"),
+                    ("resultados", "Resultados", "/panel/resultados", "solo-compu"),
+                    ("agentes", "Agentes", "/panel/agentes", "")]
+        return [("pedidos", "Pedidos", "/panel/pedidos", ""), ("calcular", "Calcular", "/panel/calcular", "")]
+
+    def _crear(self, sesion: dict) -> Html:
+        cosas = [("detalle", "Anotar pedido", "/panel/pedidos/nuevo")]
+        if self._todo(sesion):
+            cosas += [("calcular", "Calcular impresión", "/panel/calcular"), ("productos", "Agregar producto", "/panel/productos#nuevo"),
+                      ("regla", "Enseñarles algo", "/panel/agentes#regla")]
+        if len(cosas) == 1:
+            return h("a", h("span", icono("mas"), class_="mas"), h("span", "Anotar", class_="dice"), href=cosas[0][2], class_="crear")
+        return h("details", h("summary", h("span", icono("mas"), class_="mas"), h("span", "Crear", class_="dice")),
+                 h("div", (h("a", dibujo(d), n, href=r) for d, n, r in cosas), class_="abanico"), class_="crear")
 
     def fecha(self, momento: str | None, vacio: str = "Al aprobar") -> str:
         if not momento:
@@ -117,43 +146,55 @@ class Marco:
             + (f" {d.year}" if d.year != hoy.year else ""))
 
     def pagina(self, seccion: str, titulo: str, *cuerpo, sesion: dict, aviso: tuple | None = None, refrescar: bool = False,
-               volver: str | None = None, barra=None, junto=None, clase: str = "", sobre=None) -> Html:
-        """`barra`: los botones de decisión, fijos abajo en el celular. `junto`: algo a la derecha del título."""
-        numeros = self.avisos()
-        nav = h("nav", *(h("a", icono({"nuevo": "mas"}.get(clave, clave)), h("span", nombre),
-                           numeros.get(clave, 0) > 0 and h("b", numeros[clave], class_="globo"),
-                           href=ruta, aria_current="page" if clave == seccion else None)
-                         for clave, nombre, ruta in self._secciones(sesion)), class_="tabs", aria_label="Secciones")
+               volver: str | None = None, barra=None, junto=None, clase: str = "", sobre=None, cielo=None, adorno: str | None = None,
+               guiones: tuple = ()) -> Html:
+        """El cielo arriba (título, `sobre`, `junto` y un `adorno` en 3D) y la hoja blanca con el trabajo.
+        `cielo` reemplaza todo lo de arriba. `barra`: los botones de decisión, fijos abajo en el celular."""
+        numeros, todo = self.avisos(), self._todo(sesion)
+        enlaces = [h("a", icono({"publicaciones": "publicar"}.get(clave, clave)), h("span", nombre),
+                     numeros.get(clave, 0) > 0 and h("b", numeros[clave], class_="globo"), href=ruta, class_=c or None,
+                     aria_current="page" if clave == seccion else None,
+                     # en el celular, calendario y resultados viven dentro de Publicaciones
+                     data_dentro=clave == "publicaciones" and seccion in ("calendario", "resultados"))
+                   for clave, nombre, ruta, c in self._secciones(sesion)]
+        enlaces.insert(2 if todo else 1, self._crear(sesion))
         arriba = h("header",
                    h("a", h("span", class_="punto"), "Multiplanet", href=self.inicio(sesion), class_="marca"),
-                   h("a", icono("ajustes"), h("span", "Ajustes" if sesion["dueno"] else sesion["usuario"]),
-                     href="/panel/ajustes", class_="ajustes", aria_current="page" if seccion == "ajustes" else None),
-                   class_="arriba")
+                   todo and h("span", "Modo de prueba", class_="de-prueba", title="Nada de lo que aprobés sale en Facebook."),
+                   h("a", h("span", sesion["usuario"][:1].upper(), class_="inicial"), h("span", "Ajustes", class_="dice"),
+                     href="/panel/ajustes", class_="ajustes", aria_label=f"Ajustes de {sesion['usuario']}",
+                     aria_current="page" if seccion == "ajustes" else None), class_="arriba")
+        partes = seccion in ("publicaciones", "calendario", "resultados") and not volver and not barra and h(
+            "nav", (h("a", n, href=r, aria_current="true" if c == seccion else None) for c, n, r in (
+                ("publicaciones", "Lista", "/panel/borradores"), ("calendario", "Calendario", "/panel/calendario"),
+                ("resultados", "Resultados", "/panel/resultados"))), class_="partes", aria_label="Publicaciones")
         return documento(titulo, [
-            arriba, nav,
+            arriba, h("nav", enlaces, class_="tabs", aria_label="Secciones"),
             h("main",
-              self._todo(sesion) and seccion not in ("pedidos", "ajustes") and
-              h("p", h("b", "Modo de prueba."), " Nada de lo que aprobés sale en Facebook.", class_="simulado"),
-              aviso and nota(aviso[0], aviso[1], aviso[2] if len(aviso) > 2 else None, role="status"),
-              volver and h("a", icono("atras"), "Volver", href=volver, class_="volver"),
-              sobre, h("div", h("h1", titulo), junto, class_="titulo"), *cuerpo, class_=clase or None),
+              cielo or h("div", volver and h("a", icono("atras"), "Volver", href=volver, class_="volver"),
+                         adorno and dibujo(adorno, "adorno"), sobre, h("div", h("h1", titulo), junto, class_="titulo"), partes,
+                         class_="cielo"),
+              h("div", aviso and nota(aviso[0], aviso[1], aviso[2] if len(aviso) > 2 else None, role="status"), *cuerpo,
+                class_="hoja"), class_=clase or None),
             barra and h("div", barra, class_="barra")],
-            refrescar, "con-barra" if barra else None)
+            refrescar, "con-barra" if barra else None, self.hora(), guiones)
 
 
-def entrar(csrf_: str, error: str = "") -> Html:
+def entrar(csrf_: str, error: str = "", hora: str = "dia") -> Html:
     return documento("Entrar", h(
-        "main", h("p", h("span", class_="punto"), "Multiplanet", class_="marca"), h("h1", "Entrá a tu trabajo de hoy"),
-        error and nota("error", error, role="alert"),
-        h("form", h("input", type="hidden", name="csrf", value=csrf_),
-          h("label", "Usuario", h("input", name="usuario", autocomplete="username", autocapitalize="none", required=True,
-                                  autofocus=True)),
-          h("label", "Contraseña", h("input", type="password", name="clave", autocomplete="current-password",
-                                     required=True)),
-          h("button", "Entrar", class_="principal"), method="post", action="/panel/entrar", class_="ficha"),
-        class_="entrada"), clase="fuera")
+        "main",
+        h("div", h("p", h("span", class_="punto"), "Multiplanet", class_="marca"), h("h1", "Tu equipo ya está en la oficina"),
+          h("img", src=url(f"oficina-{'noche' if hora == 'noche' else 'dia'}.webp"), alt="", width=1000, height=800,
+            class_="oficina-fija"), class_="cielo"),
+        h("div", error and nota("error", error, role="alert"),
+          h("form", h("input", type="hidden", name="csrf", value=csrf_),
+            h("label", "Usuario", h("input", name="usuario", autocomplete="username", autocapitalize="none", required=True)),
+            h("label", "Contraseña", h("input", type="password", name="clave", autocomplete="current-password", required=True)),
+            h("button", "Entrar", class_="principal"), method="post", action="/panel/entrar", class_="ficha", data_una_vez=True),
+          class_="hoja"), class_="entrada"), clase="fuera", hora=hora)
 
 
-def mensaje(titulo: str, texto: str) -> Html:
-    return documento(titulo, h("main", h("h1", titulo), h("p", texto),
-                               h("a", "Volver al inicio", href="/panel", class_="boton"), class_="entrada"), clase="fuera")
+def mensaje(titulo: str, texto: str, hora: str = "dia") -> Html:
+    return documento(titulo, h("main", h("div", dibujo("buscar", "adorno"), h("h1", titulo), class_="cielo"),
+                               h("div", h("p", texto), h("a", "Volver al inicio", href="/panel", class_="boton principal"),
+                                 class_="hoja"), class_="entrada corta"), clase="fuera", hora=hora)
