@@ -64,13 +64,14 @@ class Waia:
         return datos if isinstance(datos, dict) else {}
 
     async def lineas(self) -> list[dict]:
-        """Los números conectados. Los nombres de los campos se leen con tolerancia: su documentación no los fija todos."""
+        """Los números conectados, como los da GET /connections (displayPhone, metaStatus)."""
         r = []
         for c in (await self._pedir("GET", "/connections")).get("connections", []):
             if isinstance(c, dict) and c.get("id"):
-                r.append({"id": str(c["id"]), "telefono": str(c.get("phoneNumber") or c.get("displayPhoneNumber") or c.get("phone") or ""),
-                          "nombre": str(c.get("label") or c.get("verifiedName") or c.get("name") or ""),
-                          "estado": str(c.get("status") or ""), "recibe": c.get("receiving")})
+                r.append({"id": str(c["id"]), "telefono": str(c.get("displayPhone") or c.get("phoneNumber") or ""),
+                          "nombre": str(c.get("label") or ""),
+                          "estado": "banned" if c.get("disconnectReason") == "banned" else str(c.get("metaStatus") or ""),
+                          "recibe": c.get("receiving")})
         return r
 
     async def preparar_aviso(self, url: str) -> tuple[str, str]:

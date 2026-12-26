@@ -159,7 +159,9 @@ def test_con_una_llave_se_arma_todo_y_nunca_manda_mensajes(chats):
         if camino.startswith("/media/"):
             return httpx.Response(200, content=jpg())
         return httpx.Response(200, json={
-            ("GET", "/connections"): {"connections": [{"id": "conn_1", "label": "Tigo", "receiving": "ok"}]},
+            ("GET", "/connections"): {"connections": [
+                {"id": "conn_1", "label": None, "displayPhone": "+504 0000-0009", "metaStatus": "connected", "receiving": "ok"},
+                {"id": "conn_2", "label": "Claro", "metaStatus": "disconnected", "disconnectReason": "banned"}]},
             ("GET", "/webhooks"): {"webhooks": []},
             ("POST", "/webhooks"): {"id": "wh_1", "secret": SECRETO},
             ("GET", "/webhooks/wh_1"): {"id": "wh_1", "active": False}}.get((r.method, camino), {"ok": True, "data": []}))
@@ -176,7 +178,9 @@ def test_con_una_llave_se_arma_todo_y_nunca_manda_mensajes(chats):
         assert await e.bajar_archivos() == 1
         await e.desconectar()
     asyncio.run(todo())
-    assert chats.lineas()[0]["nombre"] == "Tigo" and chats.chat(1)["mensajes"][0]["foto"]
+    una, otra = sorted(chats.lineas(), key=lambda x: x["id"])
+    assert (una["telefono"], una["estado"], otra["nombre"], otra["estado"]) == ("50400000009", "connected", "Claro", "banned")
+    assert chats.chat(1)["mensajes"][0]["foto"]
     assert ("PATCH", "/webhooks/wh_1") in pedidos and ("DELETE", "/webhooks/wh_1") in pedidos  # reactivó y quitó
     assert not any("message" in camino for _, camino in pedidos)
     assert not chats.conectado() and chats.ajuste("llave") == ""

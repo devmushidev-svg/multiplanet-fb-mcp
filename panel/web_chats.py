@@ -101,7 +101,7 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats) ->
         try:
             if que == "conectar":
                 await escucha.conectar(str(form.get("llave", "")))
-                return ir("/panel/chats/conexion", "conectado")
+                return ir("/panel/chats/conexion", None if chats.ajuste("falla") else "conectado")
             if que == "desconectar":
                 await escucha.desconectar()
                 return ir("/panel/chats/conexion", "desconectado")
