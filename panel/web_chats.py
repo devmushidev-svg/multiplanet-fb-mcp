@@ -10,6 +10,7 @@ from starlette.background import BackgroundTask
 from starlette.requests import Request
 from starlette.responses import FileResponse
 
+from . import agenda
 from .chats import Chats
 from .datos import Conflicto, NoExiste
 from .escucha import Escucha
@@ -102,6 +103,13 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats) ->
             if que == "conectar":
                 await escucha.conectar(str(form.get("llave", "")))
                 return ir("/panel/chats/conexion", None if chats.ajuste("falla") else "conectado")
+            if que == "agenda":
+                archivo = form.get("archivo")
+                if not getattr(archivo, "filename", None):
+                    raise Conflicto("Elegí el archivo de contactos.")
+                contactos = await asyncio.to_thread(agenda.leer, archivo.file)
+                n = await asyncio.to_thread(chats.guardar_agenda, contactos)
+                return pagina(ver.conexion(sesion, ("bien", f"Listo: leí {len(contactos)} números y {n} chats ya salen con su nombre.")))
             if que == "desconectar":
                 await escucha.desconectar()
                 return ir("/panel/chats/conexion", "desconectado")

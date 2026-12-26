@@ -94,6 +94,8 @@ CREATE TABLE costumbres (  -- cómo trabaja el negocio, según los chats; el due
     estado TEXT NOT NULL DEFAULT 'vista' CHECK (estado IN ('vista','confirmada','quitada')),
     creado TEXT NOT NULL, actualizado TEXT NOT NULL
 );
+""", """
+CREATE TABLE agenda (telefono TEXT PRIMARY KEY, nombre TEXT NOT NULL);  -- los contactos que subió el dueño: WhatsApp no manda esos nombres
 """]
 
 _CIERRA = {"ok", "okay", "oki", "okey", "vaya", "listo", "gracias", "dale", "perfecto", "excelente", "amen", "bendiciones", "igualmente",
@@ -301,9 +303,18 @@ class Chats(Base):
     @staticmethod
     def _chat(cx, linea: str, contacto: str, nombre: str) -> int:
         telefono = contacto if re.fullmatch(r"\d{8,15}", contacto) else ""
+        if f := cx.execute("SELECT nombre FROM agenda WHERE telefono=?", (telefono,)).fetchone():
+            nombre = f[0]  # como lo tiene guardado el negocio, no como se puso el cliente
         return cx.execute(
             "INSERT INTO chats (linea, contacto, telefono, nombre) VALUES (?,?,?,?) ON CONFLICT(linea, contacto) DO UPDATE SET "
             "nombre=coalesce(nullif(excluded.nombre,''), nombre) RETURNING id", (linea, contacto[:120], telefono, nombre[:80])).fetchone()[0]
+
+    def guardar_agenda(self, contactos: dict[str, str]) -> int:
+        """Pone los nombres de la agenda a los chats que ya están y a los que lleguen. Devuelve cuántos chats tienen nombre de ahí."""
+        with self.tx() as cx:
+            cx.executemany("INSERT OR REPLACE INTO agenda VALUES (?,?)", contactos.items())
+            return cx.execute("UPDATE chats SET nombre=(SELECT nombre FROM agenda a WHERE a.telefono=chats.telefono) "
+                              "WHERE telefono IN (SELECT telefono FROM agenda)").rowcount
 
     def _borrar(self, cx, wamid: str) -> None:
         """Si el cliente borró el mensaje, aquí también se borra."""
@@ -375,7 +386,7 @@ class Chats(Base):
     def borrar_todo(self) -> None:
         with self.tx() as cx:
             cx.execute("DELETE FROM ajustes WHERE clave='propone'")
-            for tabla in ("temas", "propuestas", "ideas", "costumbres", "lecturas", "mensajes", "chats", "borrados", "avisos", "lineas"):
+            for tabla in ("temas", "propuestas", "ideas", "costumbres", "lecturas", "mensajes", "chats", "borrados", "avisos", "lineas", "agenda"):
                 cx.execute(f"DELETE FROM {tabla}")
         with self._conexion() as cx:
             cx.execute("VACUUM")

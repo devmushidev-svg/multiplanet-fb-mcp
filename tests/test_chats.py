@@ -18,7 +18,7 @@ from starlette.applications import Starlette
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
-from panel import demo, documentos
+from panel import agenda, demo, documentos
 from panel.chats import Chats, es_despedida, tapar
 from panel.datos import Conflicto
 from panel.escucha import CAMINO, Escucha
@@ -449,3 +449,35 @@ def test_aprender_desde_el_panel_y_el_registro(web, vivos, caminos):  # noqa: F8
     assert vivos.propone() and "Primero está aprendiendo" not in web.get("/panel/chats/aprendido").text
     web.enviar("/panel/chats/aprendido", que="aprender")
     assert not vivos.propone()
+
+
+# -- los nombres de la agenda ---------------------------------------------------------------
+
+VCF = ("BEGIN:VCARD\r\nVERSION:2.1\r\nN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=50=C3=A9=\r\nrez;Ana;;;\r\n"
+       "FN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Ana P=C3=A9=\r\nrez\r\nTEL;CELL:0000-0001\r\nEND:VCARD\r\n"
+       "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Luna;Eva;;;\r\nitem1.TEL;type=CELL:+504 0000 0002\r\nTEL:123\r\nEND:VCARD\r\n")
+CSV = ("First Name,Middle Name,Last Name,Phone 1 - Label,Phone 1 - Value,Phone 2 - Value\n"
+       "Ana,,Pérez,Mobile,+504 0000-0001 ::: 00000003,\n,,,Mobile,00000004,\nEva,,Luna,,,0050400000002\n")
+
+
+def test_lee_los_contactos_del_celular_y_de_google():
+    assert agenda.leer(io.BytesIO(VCF.encode())) == {"50400000001": "Ana Pérez", "50400000002": "Eva Luna"}
+    assert agenda.leer(io.BytesIO(b"\xef\xbb\xbf" + CSV.encode())) == {
+        "50400000001": "Ana Pérez", "50400000003": "Ana Pérez", "50400000002": "Eva Luna"}
+    for malo in (b"", b"hola", b"\x00\xff\x00PK", b"BEGIN:VCARD\nFN:Sin numero\nEND:VCARD"):
+        with pytest.raises(Conflicto):
+            agenda.leer(io.BytesIO(malo))
+
+
+def test_los_chats_salen_con_el_nombre_de_la_agenda(web, vivos):
+    vivos.recibir(recien("m1", de="50400000001"))
+    vivos.ajustar(llave="wc_llave_secreta_inventada", secreto=SECRETO)
+    assert "Que salgan los nombres" in web.get("/panel/chats/conexion").text
+    r = web.post("/panel/chats/conexion", data={"csrf": web.token, "que": "agenda"}, files={"archivo": ("contactos.vcf", VCF.encode())})
+    assert r.status_code == 200 and "1 chats ya salen" in r.text
+    vivos.recibir(recien("m2", de="50400000001"))  # su nombre de WhatsApp no le gana al de la agenda
+    vivos.recibir(recien("m3", de="50400000002"))  # y a los que llegan después también se les pone
+    assert {c["titulo"] for c in vivos.recientes()} == {"Ana Pérez", "Eva Luna"}
+    vivos.borrar_todo()
+    vivos.recibir(recien("m4", de="50400000001"))
+    assert vivos.recientes()[0]["titulo"] != "Ana Pérez"

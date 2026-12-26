@@ -282,6 +282,14 @@ class VistasChats:
                             f"La prueba de WAIA Connect está por terminar{f' ({cuenta} días)' if cuenta != 'por vencer' else ''}.")]
         return self.m.pagina(
             "conexion", "Conexión de WhatsApp", estado or [h("section", h("h2", "Cómo se conecta"), pasos), h("section", pegar)],
+            conectado and h("section", h("h2", "Que salgan los nombres"),
+              h("p", "WhatsApp manda los chats viejos solo con el número. Subí tu lista de contactos y el panel les pone el nombre. "
+                     "En contacts.google.com: Exportar, CSV de Google. En el celular: app Contactos, Exportar (.vcf)."),
+              h("form", csrf(sesion), oculto(que="agenda"),
+                h("label", "Archivo de contactos", h("input", type="file", name="archivo", required=True, accept=".vcf,.csv,text/vcard,text/csv"),
+                  h("small", "Solo se guardan nombres y teléfonos, en tu servidor. Al agente no le llegan.")),
+                h("button", "Poner los nombres"), method="post", action="/panel/chats/conexion", enctype="multipart/form-data",
+                class_="ficha", data_una_vez=True), id="nombres"),
             h("section", h("h2", "Qué hace primero"), h("p", "Lee todo el historial y anota cómo trabajan. No propone nada hasta terminar y hasta "
               "que vos le des permiso en Aprendido.")),
             h("section", h("h2", "Quién ve los mensajes"), h("ul",
