@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 N, R, P = 2 ** 14, 8, 1          # ~16 MB por intento: suficiente y seguro para una VM chica
 DURACION = timedelta(days=7)
+DURACION_EQUIPO = timedelta(days=180)  # quien entra por el enlace no vuelve a buscarlo cada semana
 MAX_INTENTOS, VENTANA = 5, timedelta(minutes=15)
 _FORMATO = re.compile(r"scrypt:(\d+):(\d+):(\d+):([A-Za-z0-9_-]{16,}=*):([A-Za-z0-9_-]{43}=?)")
 
@@ -104,26 +105,40 @@ class Acceso:
             clave_ok = await asyncio.to_thread(verificar, clave[:1024], cuenta[1] if cuenta else self.clave_hash)
             if not (clave_ok and cuenta):
                 return None
-            token = secrets.token_urlsafe(32)
             with b.tx() as cx:
                 cx.execute("DELETE FROM intentos WHERE origen=?", (origen,))
-                cx.execute("DELETE FROM sesiones WHERE vence<?", (b.ahora(),))
-                cx.execute("INSERT INTO sesiones VALUES (?,?,?,?,?)",
-                           (_sha(token), cuenta[0], secrets.token_urlsafe(32), _credencial(*cuenta),
-                            iso(b.reloj() + DURACION)))
-            return token
+            return self._abrir(cuenta[0], _credencial(*cuenta), DURACION)
+
+    def _abrir(self, usuario: str, credencial: str, dura: timedelta) -> str:
+        token, b = secrets.token_urlsafe(32), self.base
+        with b.tx() as cx:
+            cx.execute("DELETE FROM sesiones WHERE vence<?", (b.ahora(),))
+            cx.execute("INSERT INTO sesiones VALUES (?,?,?,?,?)",
+                       (_sha(token), usuario, secrets.token_urlsafe(32), credencial, iso(b.reloj() + dura)))
+        return token
+
+    def enlace_ok(self, secreto: str) -> bool:
+        return hmac.compare_digest(_sha(secreto), _sha(self.base.enlace()))
+
+    def entrar_por_enlace(self, secreto: str, nombre: str) -> str | None:
+        """El equipo entra sin contraseña: el enlace hace de llave. Al dueño no le sirve: su cuenta puede publicar."""
+        cuenta = None if not self.enlace_ok(secreto) or self.es_dueno(nombre) else self._cuenta(nombre[:80])
+        return self._abrir(cuenta[0], _credencial(cuenta[0], cuenta[1] + secreto), DURACION_EQUIPO) if cuenta else None
 
     def sesion(self, token: str | None) -> dict | None:
-        """Cambiar la contraseña o quitar a alguien del equipo cierra sus sesiones."""
+        """Cambiar la contraseña o el enlace, o quitar a alguien del equipo, cierra sus sesiones."""
         if not token:
             return None
         with self.base._conexion() as cx:
             f = cx.execute("SELECT * FROM sesiones WHERE token_sha=? AND vence>?",
                            (_sha(token), self.base.ahora())).fetchone()
         cuenta = f and self._cuenta(f["usuario"])
-        if not cuenta or _credencial(*cuenta) != f["credencial"]:
+        if not cuenta:
             return None
-        return dict(f) | {"dueno": self.es_dueno(f["usuario"])}
+        dueno = self.es_dueno(f["usuario"])
+        if f["credencial"] != _credencial(*cuenta) and (dueno or f["credencial"] != _credencial(cuenta[0], cuenta[1] + self.base.enlace())):
+            return None
+        return dict(f) | {"dueno": dueno}
 
     def salir(self, token: str) -> None:
         with self.base.tx() as cx:

@@ -224,3 +224,10 @@ def mensaje(titulo: str, texto: str) -> Html:
     return documento(titulo, h("main", h("div", marca(), h("h1", titulo), h("p", texto),
                                          h("a", "Volver al inicio", href="/panel", class_="boton principal"), class_="hoja"),
                                class_="entrada corta"), clase="fuera")
+
+
+def quien_sos(nombres: list[str], secreto: str) -> Html:
+    return documento("Entrar", h("main", h("div", h("img", src=url("logo.svg"), alt="", width=320, height=320), class_="lado"), h(
+        "div", marca(), h("h1", "¿Quién sos?"),
+        h("form", (h("button", n, name="nombre", value=n) for n in nombres), method="post", action=f"/panel/turno/{secreto}", class_="nombres") if nombres else
+        h("p", "Todavía no hay nombres. El dueño los agrega en Ajustes, Equipo."), class_="hoja"), class_="entrada"), clase="fuera")

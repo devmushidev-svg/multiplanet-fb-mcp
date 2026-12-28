@@ -14,7 +14,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from . import archivos, marco
-from .acceso import DURACION, Acceso, Bloqueado
+from .acceso import DURACION, DURACION_EQUIPO, Acceso, Bloqueado
 from .datos import Conflicto, NoExiste
 
 MAX_CUERPO = 60 * 1024 * 1024
@@ -146,6 +146,20 @@ class Sitio:
             self._poner_cookie(r, self.cookie, token, int(DURACION.total_seconds()))
             self._quitar_cookie(r, self.cookie_previa)
             return r
+
+        @self.ruta("/panel/turno/{secreto}", ["GET", "POST"], publica=True)
+        async def turno(request: Request) -> Response:
+            """El enlace del equipo: siempre el mismo. Se toca el nombre y listo."""
+            secreto = request.path_params["secreto"][:80]
+            if not self.acceso.enlace_ok(secreto):
+                raise NoExiste("Ese enlace ya no sirve. Pedile el nuevo al dueño.")
+            if request.method == "POST":
+                form = await self.leer_form(request, 10_000)
+                if token := self.acceso.entrar_por_enlace(secreto, str(form.get("nombre", ""))):
+                    r = ir(self.vista.inicio(self.acceso.sesion(token)))
+                    self._poner_cookie(r, self.cookie, token, int(DURACION_EQUIPO.total_seconds()))
+                    return r
+            return pagina(marco.quien_sos([u["nombre"] for u in self.acceso.base.equipo() if u["activo"]], secreto))
 
         @self.ruta("/panel/salir", ["POST"], equipo=True)
         async def salir(request: Request, sesion, form) -> Response:

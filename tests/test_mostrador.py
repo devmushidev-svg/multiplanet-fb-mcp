@@ -58,3 +58,23 @@ def test_las_ideas_no_llevan_datos_del_cliente(web, ped):  # noqa: F811
 def test_las_cuentas_de_la_hoja():
     r = subprocess.run(["node", "--test", str(Path(__file__).with_name("hoja.test.mjs"))], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout[-3000:]
+
+
+def test_el_equipo_entra_con_el_mismo_enlace_sin_contrasena(web, ped, app):  # noqa: F811
+    from starlette.testclient import TestClient
+    assert web.enviar("/panel/equipo", que="agregar", nombre="Ashley").status_code == 303
+    assert web.enviar("/panel/equipo", que="agregar", nombre="ashley").status_code == 409
+    camino = re.search(r'(/panel/turno/[\w-]{24})"', web.get("/panel/equipo").text)[1]
+    assert camino == re.search(r'(/panel/turno/[\w-]{24})"', web.get("/panel/equipo").text)[1]  # siempre el mismo
+    for _ in range(2):  # sirve en varias compus
+        otra = TestClient(app, base_url=web.base_url, follow_redirects=False)
+        assert "Ashley" in otra.get(camino).text and otra.get(camino[:-1] + "_x").status_code == 404
+        assert otra.get("/panel/mostrador").status_code == 303
+        r = otra.post(camino, data={"nombre": "Ashley"})
+        assert r.headers["location"] == "/panel/mostrador" and "Mostrador" in otra.get("/panel/mostrador").text
+        assert otra.get("/panel/equipo").status_code == 303
+        for malo in ("mario", "Nadie", ""):  # el enlace no abre la cuenta del dueño
+            assert otra.post(camino, data={"nombre": malo}).status_code == 200
+    assert otra.post(camino, data={"nombre": "Ashley"}, headers={"origin": "https://otro.example"}).status_code == 403
+    assert web.enviar("/panel/equipo", que="enlace").status_code == 303
+    assert otra.get("/panel/mostrador").status_code == 303 and otra.get(camino).status_code == 404 and web.get("/panel").status_code == 200

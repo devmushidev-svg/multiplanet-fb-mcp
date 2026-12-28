@@ -23,7 +23,7 @@ AVISOS = {
     "devuelto": ("bien", "Volvió al paso anterior."), "cancelado": ("bien", "Pedido cancelado."),
     "confirmado": ("bien", "Confirmado por el cliente."), "pago": ("bien", "Pago anotado."),
     "anulado": ("bien", "Pago anulado."), "foto": ("bien", "Foto guardada."), "tarifa": ("bien", "Tarifa guardada."),
-    "sin-tarifa": ("bien", "Tarifa quitada."), "usuario": ("bien", "Listo: ya puede entrar."),
+    "sin-tarifa": ("bien", "Tarifa quitada."), "usuario": ("bien", "Listo: ya sale su nombre al abrir el enlace."), "enlace": ("bien", "Enlace nuevo. El anterior ya no sirve."),
     "fuera": ("bien", "Listo: ya no puede entrar."),
 }
 
@@ -212,18 +212,24 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ver_chats: VistasChats | None = No
 
     @ruta("/panel/equipo", ["GET", "POST"])
     async def equipo(request: Request, sesion, form=None):
+        def ver_equipo(aviso):
+            casa = f"https://{sitio.propio}" if sitio.propio and sitio.segura else str(request.base_url).rstrip("/")
+            return ver.equipo(sesion, f"{casa}/panel/turno/{pedidos.enlace()}", aviso)
         if form is None:
-            return pagina(ver.equipo(sesion, aviso_de(request)))
-        nombre = str(form.get("nombre", ""))
+            return pagina(ver_equipo(aviso_de(request)))
+        que, nombre = form.get("que"), str(form.get("nombre", ""))
         try:
-            if form.get("que") == "sacar":
+            if que == "sacar":
                 pedidos.desactivar_usuario(nombre)
                 return ir("/panel/equipo", "fuera")
+            if que == "enlace":
+                pedidos.enlace(nuevo=True)
+                return ir("/panel/equipo", "enlace")
             if sitio.acceso.es_dueno(nombre):
                 raise Conflicto("Ese es tu propio usuario. Elegí otro nombre.")
-            await asyncio.to_thread(pedidos.guardar_usuario, nombre, str(form.get("clave", "")))
+            await asyncio.to_thread(pedidos.agregar_persona, nombre)
         except Conflicto as e:
-            return pagina(ver.equipo(sesion, ("error", str(e))), 409)
+            return pagina(ver_equipo(("error", str(e))), 409)
         return ir("/panel/equipo", "usuario")
 
     if not sitio.vista.con_publicaciones:

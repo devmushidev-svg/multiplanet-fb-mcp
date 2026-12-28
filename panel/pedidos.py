@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import secrets
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -93,6 +94,8 @@ INSERT INTO respuestas (titulo, texto) VALUES
 5. Dos o tres referencias con su teléfono
 6. Una foto, si quiere que la lleve'),
 ('Revisar antes de imprimir', 'Le mando la muestra. Revise bien los nombres, las fechas y los números. Si todo está bien me confirma y lo imprimo.');
+""", """
+CREATE TABLE enlace (id INTEGER PRIMARY KEY CHECK (id=1), secreto TEXT NOT NULL);  -- el enlace con el que entra el equipo: siempre el mismo
 """]
 
 
@@ -545,6 +548,23 @@ class Pedidos(Base):
     def equipo(self) -> list[dict]:
         with self._conexion() as cx:
             return [dict(f) for f in cx.execute("SELECT nombre, activo, creado FROM usuarios ORDER BY activo DESC, nombre")]
+
+    def enlace(self, nuevo: bool = False) -> str:
+        """La parte secreta del enlace del equipo. Se crea una vez y no cambia, salvo que el dueño lo pida."""
+        with self.tx() as cx:
+            f = cx.execute("SELECT secreto FROM enlace").fetchone()
+            if f and not nuevo:
+                return f[0]
+            secreto = secrets.token_urlsafe(18)
+            cx.execute("INSERT OR REPLACE INTO enlace VALUES (1, ?)", (secreto,))
+            return secreto
+
+    def agregar_persona(self, nombre: str) -> None:
+        """Alguien del equipo sin contraseña: entra por el enlace y toca su nombre."""
+        nombre = " ".join(nombre.split())
+        if self.usuario(nombre):
+            raise Conflicto("Ya hay alguien con ese nombre.")
+        self.guardar_usuario(nombre, secrets.token_urlsafe(24))
 
     def guardar_usuario(self, nombre: str, clave: str) -> None:
         nombre = " ".join(nombre.split())

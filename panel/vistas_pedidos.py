@@ -436,26 +436,29 @@ class VistasPedidos:
             "ajustes", "Ajustes",
             h("ul", (h("li", h("a", dibujo(i), h("div", h("b", n), h("p", d, class_="tenue")), icono("sigue"), href=r))
                      for i, n, d, r in filter(None, enlaces)), class_="menu"),
+            not dueno and h("a", icono("gente"), "Cambiar de persona", href=f"/panel/turno/{self.p.enlace()}", class_="boton"),
             h("form", csrf(sesion), h("button", icono("salir"), f"Salir ({sesion['usuario']})"), method="post",
               action="/panel/salir"), sesion=sesion, clase="angosta")
 
-    def equipo(self, sesion, aviso=None) -> Html:
-        gente = self.p.equipo()
+    def equipo(self, sesion, enlace: str, aviso=None) -> Html:
+        gente = [u for u in self.p.equipo() if u["activo"]]
+
+        def form(que, texto, *mas, clase=None, **campos):
+            return h("form", csrf(sesion), oculto(que=que, **campos), *mas, h("button", texto, class_=clase), method="post", action="/panel/equipo",
+                     data_una_vez=True, class_="ficha" if mas else None)
         return self.m.pagina(
             "ajustes", "Equipo",
-            h("p", "Cada uno entra con su nombre y así queda anotado quién hizo qué. Solo ven los pedidos y la calculadora: no "
-                   "aprueban publicaciones ni cambian precios.", class_="tenue"),
-            gente and h("ul", (h("li", h("span", h("b", u["nombre"]), h("small", "" if u["activo"] else " ya no entra")),
-                                 u["activo"] and h("form", csrf(sesion), oculto(que="sacar", nombre=u["nombre"]),
-                                                   h("button", "Quitar", class_="enlace"), method="post",
-                                                   action="/panel/equipo")) for u in gente), class_="tarifas"),
-            h("section", h("h2", "Agregar a alguien o cambiarle la contraseña"),
-              h("form", csrf(sesion), h("label", "Nombre", h("input", name="nombre", required=True, maxlength=30,
-                                                             autocomplete="off")),
-                h("label", "Contraseña", h("input", type="password", name="clave", required=True, minlength=8,
-                                           autocomplete="new-password"), h("small", "Al menos 8 caracteres.")),
-                h("button", "Guardar", class_="principal"), method="post", action="/panel/equipo", class_="ficha",
-                data_una_vez=True)),
+            h("section", h("h2", "El enlace para entrar"),
+              h("p", "Es siempre el mismo para todos. Lo abren, tocan su nombre y ya: sin contraseña. Guardalo en favoritos en la compu de la tienda."),
+              h("label", "Enlace", h("input", value=enlace, readonly=True)),
+              h("div", h("button", "Copiar enlace", type="button", data_copiar=enlace, class_="principal solo-js"), h("a", "Abrirlo", href=enlace, class_="boton"),
+                class_="botones"),
+              h("p", "Mandalo solo a tu gente: quien lo tenga ve los pedidos y los teléfonos de los clientes. No pueden publicar ni cambiar precios.", class_="tenue")),
+            h("section", h("h2", "Quiénes trabajan"),
+              gente and h("ul", (h("li", h("span", u["nombre"]), form("sacar", "Quitar", clase="enlace", nombre=u["nombre"])) for u in gente), class_="tarifas"),
+              form("agregar", "Agregar", h("label", "Nombre", h("input", name="nombre", required=True, minlength=2, maxlength=30, autocomplete="off")), clase="principal")),
+            h("details", h("summary", "Cambiar el enlace"), h("p", "Si alguien ya no trabaja con ustedes o el enlace se regó. El de ahora deja de servir y todos entran con el nuevo.", class_="tenue"),
+              form("enlace", "Hacer un enlace nuevo"), class_="mas"),
             sesion=sesion, aviso=aviso, clase="angosta", volver="/panel/ajustes")
 
     def numeros(self, sesion) -> Html:

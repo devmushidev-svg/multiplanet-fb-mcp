@@ -415,6 +415,8 @@ meter::-moz-meter-bar { border-radius: 2px; background: var(--marino); }
 .entrada { min-height: 100svh; display: grid; grid-template-rows: auto 1fr; }
 .entrada .lado { display: none; } .entrada .hoja { width: 100%; max-width: 25rem; margin: 0 auto; padding-top: 12vh; } .entrada .hoja .principal { min-height: 48px; }
 
+.nombres { display: grid; gap: .625rem; margin-top: 1.25rem; } .nombres button { min-height: 56px; font-size: 1.125rem; }
+
 @keyframes gira { to { transform: rotate(1turn); } }
 @keyframes tiembla { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
 
