@@ -13,7 +13,7 @@ OPCIONES = (("hoja", "impresion", "Solo imprimir"), ("topper", "publicaciones", 
 
 
 def panel(sesion, *arriba, dicho: str = "", lee: dict | None = None, leer: str = "", telefono: str = "", cliente: str = "",
-          chat: int | None = None, docs: list[int] = ()) -> Html:
+          chat: int | None = None, docs: list[int] = (), que: dict | None = None) -> Html:
     """`lee`: lo que ya se entendió. `leer`: a dónde pedir que se lea. trabajo.js llena lo demás; sin él quedan las opciones."""
     return h(
         "section", h("h2", "Lo que pidió"), h("p", id="pidio", role="status"), arriba,
@@ -27,5 +27,5 @@ def panel(sesion, *arriba, dicho: str = "", lee: dict | None = None, leer: str =
           h("div", id="t-mas"), not chat and h("label", "Nombre del cliente", h("input", name="cliente", maxlength=80, required=True, autocomplete="off")),
           h("button", "Guardar el pedido"), method="post", action="/panel/pedidos/nuevo", id="t-guardar", class_="ficha", hidden=True, data_una_vez=True),
         h("div", id="t-marco"),
-        id="trabajo", class_="trabajo-nuevo", data_hoja=url("hoja.js"), data_pdfjs=url("pdf.js"), data_obrero=url("pdf-obrero.js"), data_docs=",".join(map(str, docs)), data_dicho=dicho, data_leer=leer or None, data_csrf=sesion["csrf"],
+        id="trabajo", class_="trabajo-nuevo", data_hoja=url("hoja.js"), data_pdfjs=url("pdf.js"), data_obrero=url("pdf-obrero.js"), data_docs=",".join(map(str, docs)), data_que=json.dumps(que or {}), data_dicho=dicho, data_leer=leer or None, data_csrf=sesion["csrf"],
         data_lee=json.dumps(lee, ensure_ascii=False) if lee else None, data_telefono=telefono)

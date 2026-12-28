@@ -7,10 +7,12 @@ import json
 import zipfile
 from datetime import date
 
+import xml.etree.ElementTree as ET
+
 import httpx
 import pytest
 from PIL import Image, ImageDraw
-from test_paginas_pedidos import equipo, ped  # noqa: F401
+from test_paginas_pedidos import csrf, equipo, ped  # noqa: F401
 
 from panel import documentos, enderezar
 from panel.datos import Conflicto
@@ -262,3 +264,43 @@ def test_reconoce_que_foto_es_y_un_dato_por_renglon(ped):  # noqa: F811
     ia, _ = _contesta(ped, "Currículum.", "borrador", "no sé")
     assert [asyncio.run(ia.que_es(hoja())) for _ in range(3)] == ["curriculum", "borrador", "foto"]
     assert IA._derecho("[dato] A: 1   [dato] B: 2") == "[dato] A: 1\n[dato] B: 2"
+
+
+def test_escanea_la_cedula(ped):  # noqa: F811
+    im = Image.new("RGB", (1200, 1600), "#7a5a3a")
+    ImageDraw.Draw(im).polygon([(250, 600), (950, 640), (930, 1080), (230, 1040)], fill="white")
+    b = io.BytesIO()
+    im.save(b, "JPEG")
+    ia, _ = _contesta(ped, "1", '{"caja":[375,192,675,792]}', '{"arriba_izquierda":[83,122],"arriba_derecha":[152,940],"abajo_derecha":[910,918],"abajo_izquierda":[841,99]}')
+    r = enderezar.abrir(base64.b64decode(asyncio.run(ia.escanear(b.getvalue(), True))))
+    assert abs(r.width / r.height - 1.586) < .02 and min(r.getpixel((r.width // 2, r.height // 2))) > 240  # con la forma de una tarjeta
+    assert min(r.getpixel((r.width // 10, r.height // 6))) > 240
+    # si las esquinas no tienen sentido, queda el recorte simple; y si no halla nada, la foto entera
+    ia, _ = _contesta(ped, "1", '{"caja":[375,192,675,792]}', "no sé", "2", "no sé")
+    assert enderezar.abrir(base64.b64decode(asyncio.run(ia.escanear(b.getvalue(), True)))).width < 1000
+    assert enderezar.abrir(base64.b64decode(asyncio.run(ia.escanear(b.getvalue(), False)))).height == 1600
+
+
+def test_el_word_lleva_las_hojas_sumadas():
+    f = hoja()
+    z = zipfile.ZipFile(io.BytesIO(documentos.a_word("[portada] CURRICULUM | ANA\n\n# ANA\n\nHola\n\n[hoja]\n\nOtra", {}, [[(f, 8.56), (f, 8.56)], [(f, 90)]], f)))
+    x = z.read("word/document.xml").decode()
+    assert x.count("<w:drawing>") == 4 and x.count('w:type="page"') == 4 and "[hoja]" not in x
+    assert x.index("CURRICULUM") < x.index("<w:drawing>") < x.index("Hola")  # la foto carnet, después de la portada
+    assert f'cx="{round(8.56 * 360000)}"' in x and f'cx="{90 * 360000}"' not in x  # nada se sale de la hoja
+    assert len([n for n in z.namelist() if n.startswith("word/media/")]) == 4
+    ET.fromstring(x)
+    solo = zipfile.ZipFile(io.BytesIO(documentos.a_word("", {}, [[(f, 8.56)]]))).read("word/document.xml").decode()
+    assert 'w:type="page"' not in solo and solo.count("<w:drawing>") == 1
+
+
+def test_el_word_se_baja_con_la_cedula_y_el_titulo(equipo):  # noqa: F811
+    token = csrf(equipo.get("/panel/ajustes").text)
+
+    def bajar(hojas, n=3, **mas):
+        return equipo.post("/panel/texto", data={"csrf": token, "texto": "", "hojas": hojas, **mas}, files=[("imagen", ("a.jpg", hoja(), "image/jpeg"))] * n)
+    r = bajar("[[[0, 8.56], [1, 8.56]], [[2, 16]]]", texto="# ANA", retrato="0")
+    assert r.status_code == 200 and len([n for n in zipfile.ZipFile(io.BytesIO(r.content)).namelist() if "media" in n]) == 4
+    assert bajar("[[[0, 8.56]]]").content[:2] == b"PK"  # solo la cédula, sin nada escrito
+    for malo in ("[[[7, 8]]]", "[[0]]", "no", '[[[0, "x"]]]', "{}", "[]"):
+        assert bajar(malo).status_code == 409, malo

@@ -216,6 +216,11 @@ class VistasChats:
                  h("footer", self._contestar(sesion, c), h("a", "Lo que pidió", href="#trabajo", class_="boton solo-celular")), class_="conversa")
 
     @staticmethod
+    def que_son(c: dict, t: dict) -> dict[str, str]:
+        """Qué se ve en cada foto de las de ahora: {dirección: curriculum, identidad, titulo…}."""
+        return {f"/panel/chats/foto/{m['foto']}": m["que"] for m in c["mensajes"] if m["foto"] in t["fotos"] and m["que"]}
+
+    @staticmethod
     def es_pdf(m: dict) -> bool:
         return m["nombre_archivo"].lower().endswith(".pdf") and bool(m["original"] or m["archivo_id"])
 
@@ -258,7 +263,7 @@ class VistasChats:
                  vistas_trabajo.panel(
                      sesion, t["fotos"] and h("div", (self._foto(por_foto[s], True) for s in t["fotos"]), class_="muestras"),
                      t["papeles"] and h("div", map(self._hoja, t["papeles"]), class_="papeles"), dicho=t["dicho"], lee=self.c.leido(c["id"], t["lineas"]),
-                     leer=f"/panel/chats/{c['id']}/leer" if reciente and self.lee_ia() else "", telefono=c["telefono"], cliente=c["nombre"], chat=c["id"], docs=[m["id"] for m in t["papeles"] if self.es_pdf(m)]),
+                     leer=f"/panel/chats/{c['id']}/leer" if reciente and self.lee_ia() else "", telefono=c["telefono"], cliente=c["nombre"], chat=c["id"], docs=[m["id"] for m in t["papeles"] if self.es_pdf(m)], que=self.que_son(c, t)),
                  c["propuestas"] and not self.lee_ia() and h("section", h("h2", "Pedido que encontró el agente"),
                                        h("div", (self.propuesta(sesion, p, True) for p in c["propuestas"]), class_="propuestas")),
                  (otras or viejos) and h("details", h("summary", "Lo demás que ha mandado"), otras and h("div", map(self._foto, otras), class_="muestras"),

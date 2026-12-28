@@ -91,7 +91,7 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
                 chats.guardar_leido(id, t["lineas"], r)
         except Conflicto as e:
             return JSONResponse({"error": str(e)}, 409)
-        return JSONResponse({"pedido": r})
+        return JSONResponse({"pedido": r, "que": ver.que_son(c, t)})
 
     @ruta("/panel/chats/{id:int}/contestar", ["POST"], equipo=True, maximo=MAX_ADJUNTO + 100_000)
     async def chat_contestar(request: Request, sesion, form):

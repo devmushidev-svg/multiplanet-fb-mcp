@@ -750,6 +750,7 @@ def test_una_foto_sin_explicacion_dice_que_quiere(web, vivos, monkeypatch):
     monkeypatch.setattr(IA, "que_es", que_es)
     monkeypatch.setattr(IA, "pedido", pedido)
     for _ in range(2):
-        assert web.enviar(f"/panel/chats/{id}/leer").json()["pedido"]["accion"] == "transcribir"
+        r = web.enviar(f"/panel/chats/{id}/leer").json()
+        assert r["pedido"]["accion"] == "transcribir" and list(r["que"].values()) == ["curriculum"] and next(iter(r["que"])).startswith("/panel/chats/foto/")
     assert len(mirada) == 1 and mirada[0] < 100_000 and dichos == ["Cliente: [mandó la hoja de currículum llena a mano]"]  # se mira una vez, y la copia chica
 

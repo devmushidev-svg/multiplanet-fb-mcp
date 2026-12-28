@@ -86,9 +86,15 @@ _CUAL = "Son dos copias de la misma foto, una girada al revés de la otra. ¿En 
 _QUE_ES = """¿Qué es esta foto que un cliente mandó a una papelería? Contestá solo una palabra:
 curriculum: solo si en la hoja dice CURRICULUM y tiene los datos llenos a mano
 borrador: cualquier otra hoja escrita a mano con lapicero, aunque diga constancia, carta, renuncia o recomendación
-documento: un papel con letra de imprenta: recibo, identidad, constancia ya impresa o captura con texto
+identidad: una cédula, tarjeta de identidad, licencia, carnet o pasaporte, por cualquiera de sus dos lados
+titulo: un título, diploma o certificado de estudios
+documento: cualquier otro papel con letra de imprenta: recibo, constancia ya impresa o captura con texto
+retrato: la cara de una sola persona, como foto de carnet
 topper: un topper, letrero o decoración de pastel o fiesta
-foto: personas, dibujos, logos, paisajes o cualquier otra cosa"""
+foto: cualquier otra cosa: varias personas, dibujos, logos o paisajes"""
+_CAJA = 'En la foto hay una tarjeta o un papel sobre un fondo. Dame la caja que lo encierra justo, de orilla a orilla, sin el fondo. Contestá solo JSON: {"caja":[y0,x0,y1,x1]} con números de 0 a 1000.'
+_ESQUINAS = ('En la foto hay una tarjeta o un papel sobre un fondo. Marcá sus 4 esquinas, justo en la orilla, sin el fondo. Contestá solo JSON con puntos [y,x] de 0 a 1000: '
+             '{"arriba_izquierda":[y,x],"arriba_derecha":[y,x],"abajo_derecha":[y,x],"abajo_izquierda":[y,x]}')
 
 _MARCAS = """Marcas de formato, al inicio del renglón:
 [membrete] NOMBRE DEL NEGOCIO | dirección | teléfono o RTN   (solo si el borrador trae el nombre con su dirección o teléfono)
@@ -101,6 +107,7 @@ _MARCAS = """Marcas de formato, al inicio del renglón:
 | celda | celda | fila de una tabla; la primera es el encabezado
 [firma] NOMBRE / Cargo / Cel. 0000-0000 | OTRO NOMBRE / Cargo   (las firmas, todas en un solo renglón al final; el panel pone la raya; cargo y celular solo si los dice)
 [portada] CURRICULUM VITAE | NOMBRE   (una hoja aparte, solo en el currículum)
+[hoja]   (de aquí en adelante va en otra hoja)
 **así** es negrita. Cada párrafo va completo en una sola línea, con una línea vacía entre párrafos."""
 # Cómo se acostumbran en la tienda. Lo que va entre < > sale del borrador; si no está, se quita esa parte o queda la raya.
 _FORMATOS = """Primer renglón, siempre: [tipo] recomendacion, laboral, constancia, renuncia, curriculum, cotizacion u otro. Formatos que se acostumbran; seguí el que toque y adaptalo a lo que pide el borrador:
@@ -228,7 +235,7 @@ Contestá solo JSON:
 "entrega":"retira si pasa a traerlo, envio si pide que se lo lleven, o vacío","direccion":"a dónde llevarlo, o vacío","datos":{{"clave":"valor"}},
 "por_pagina":"cuántas van en cada hoja, número o vacío","cuantas":"cuántas en total, número o vacío","medidas":"ancho x alto con números, como 10x15; varias separadas por espacio; o vacío","unidad":"cm o pulgadas","papel":"carta, oficio, legal, a4, tabloide o vacío",
 "preguntar":"si falta un dato para poder hacerlo, una sola pregunta corta, de usted, con todo lo que falta; vacío si ya se puede hacer o si la tienda ya lo preguntó y espera respuesta","varios":true si pide trabajos distintos que van aparte}}
-Para imprimir fotos hace falta saber la medida o cuántas van por hoja, y cuántas son; con solo el alto o solo el ancho basta. Para un topper con foto, solo el nombre y los años: el tema y los colores ya se ven en la foto, no los preguntés. El color, solo si lo dijo. Si mandó la hoja de currículum llena o un borrador escrito a mano y no dijo para qué, "accion" es transcribir y el detalle dice qué documento hacer. Si mandó la foto de un topper, topper. Si solo mandó una foto o un documento impreso y no dijo para qué, "accion" va vacía. Si pide varios trabajos distintos, sacá los datos del primero y poné "varios":true."""
+Para imprimir fotos hace falta saber la medida o cuántas van por hoja, y cuántas son; con solo el alto o solo el ancho basta. Para un topper con foto, solo el nombre y los años: el tema y los colores ya se ven en la foto, no los preguntés. El color, solo si lo dijo. Si mandó la hoja de currículum llena o un borrador escrito a mano y no dijo para qué, "accion" es transcribir y el detalle dice qué documento hacer. Si mandó la foto de un topper, topper. Si mandó fotos de su identidad o de un título y no dijo para qué, imprimir, y el detalle es «Copia de la identidad por los dos lados» o «Copia del título». Si solo mandó una foto o un documento impreso y no dijo para qué, "accion" va vacía. Si pide varios trabajos distintos, sacá los datos del primero y poné "varios":true."""
 
 
 _CONTESTAR = """
@@ -332,7 +339,7 @@ class IA:
                 async with httpx.AsyncClient(timeout=90, transport=self._transporte) as c:
                     r = await c.request("POST" if mas else "GET", f"{API}/{cuenta}/ai/{camino}", headers={"Authorization": f"Bearer {llave}"}, **mas)
                 d = r.json()
-                if r.status_code < 500 or vez == 2:
+                if vez == 2 or r.status_code < 500 and not (mas and r.status_code in (401, 403)):  # a veces rechaza una llave que sí sirve
                     break
             except (httpx.HTTPError, ValueError) as e:
                 _log.warning("ia: %s", type(e).__name__)
@@ -413,9 +420,25 @@ class IA:
         partes = await asyncio.to_thread(enderezar.partes, im, cabeza)
         return self._limpio(await self._mirar(partes, _COPIAR + (_EN_PARTES if len(partes) > 1 else ""), 3500))  # lo tachado viene entre ~~
 
+    async def escanear(self, foto: bytes, tarjeta: bool) -> str:
+        """Una cédula o un título, derecho y sin la mesa, como salido de un escáner. En base64."""
+        try:
+            im, copias = await asyncio.to_thread(enderezar.dos_posibles, self._foto(foto))
+        except (OSError, ValueError):
+            raise Conflicto("Esa foto no se pudo abrir. Probá con otra.") from None
+        if (await self._mirar(copias, _CUAL, 5)).strip().startswith("2"):
+            im = im.rotate(180)
+        n = [int(x) for x in re.findall(r"\d+", await self._mirar(await asyncio.to_thread(enderezar.jpg, im, 900), _CAJA, 60))]
+        if caja := _caja(n[:4]):
+            im = await asyncio.to_thread(enderezar.recortar, im, caja)
+            n = [int(x) for x in re.findall(r"\d+", await self._mirar(await asyncio.to_thread(enderezar.jpg, im, 900), _ESQUINAS, 120))]
+            if len(n) >= 8 and max(n[:8]) <= 1000:
+                im = await asyncio.to_thread(enderezar.aplanar, im, [n[i:i + 2] for i in range(0, 8, 2)], tarjeta) or im
+        return base64.b64encode(await asyncio.to_thread(enderezar.jpg, im, 1700)).decode()
+
     async def que_es(self, foto: bytes) -> str:
-        """Qué mandó, para saber qué hacer sin que lo diga: curriculum, borrador, documento, topper o foto."""
-        r = re.search(r"curr[ií]culum|borrador|documento|topper", (await self._mirar(foto, _QUE_ES, 8)).lower())
+        """Qué mandó, para saber qué hacer sin que lo diga: curriculum, borrador, identidad, titulo, documento, retrato, topper o foto."""
+        r = re.search(r"curr[ií]culum|borrador|identidad|t[ií]tulo|documento|retrato|topper", (await self._mirar(foto, _QUE_ES, 8)).lower())
         return _pelado(r[0]) if r else "foto"
 
     @staticmethod

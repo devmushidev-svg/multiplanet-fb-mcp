@@ -5,6 +5,7 @@ El modelo no se da cuenta cuando una hoja está acostada. Eso se sabe midiendo: 
 from __future__ import annotations
 
 import io
+import math
 from statistics import median
 
 from PIL import Image, ImageFilter, ImageOps
@@ -64,3 +65,29 @@ def partes(im: Image.Image, de_cabeza: bool) -> list[bytes]:
     im = im.rotate(180) if de_cabeza else im
     w, h = im.size
     return [jpg(im)] if h < 700 else [jpg(im.crop((0, 0, w, round(h * .55)))), jpg(im.crop((0, round(h * .45), w, h)))]
+
+
+def recortar(im: Image.Image, caja: list[int], orilla: float = .1) -> Image.Image:
+    """El pedazo de esa caja (de 0 a 1000: arriba, izquierda, abajo, derecha), con un poco de orilla."""
+    w, h = im.size
+    dy, dx = (caja[2] - caja[0]) * orilla, (caja[3] - caja[1]) * orilla
+    return im.crop((round(max(0, caja[1] - dx) * w / 1000), round(max(0, caja[0] - dy) * h / 1000), round(min(1000, caja[3] + dx) * w / 1000), round(min(1000, caja[2] + dy) * h / 1000)))
+
+
+def aplanar(im: Image.Image, esquinas: list[list[int]], tarjeta: bool) -> Image.Image | None:
+    """Como si se hubiera escaneado: de las cuatro esquinas a un rectángulo. None si esas esquinas no tienen sentido."""
+    w, h = im.size
+    cy, cx = (sum(q[i] for q in esquinas) / 4 for i in (0, 1))
+    # un pelito hacia afuera: mejor que se vea una orilla del fondo a que se coma un número
+    p = [(min(w, max(0, (cx + (x - cx) * 1.02) * w / 1000)), min(h, max(0, (cy + (y - cy) * 1.02) * h / 1000))) for y, x in esquinas]
+    arriba, abajo, izq, der = (math.dist(p[a], p[b]) for a, b in ((0, 1), (3, 2), (0, 3), (1, 2)))
+    if min(arriba, abajo, izq, der) < 60 or max(arriba, abajo) > 1.35 * min(arriba, abajo) or max(izq, der) > 1.35 * min(izq, der):
+        return None
+    ancho, alto = round((arriba + abajo) / 2), round((izq + der) / 2)
+    if ancho * alto < .3 * w * h:
+        return None
+    if tarjeta:  # las tarjetas miden todas igual
+        if not 1.3 < max(ancho, alto) / min(ancho, alto) < 1.9:
+            return None
+        ancho, alto = (ancho, round(ancho / 1.586)) if ancho > alto else (round(alto / 1.586), alto)
+    return im.transform((ancho, alto), Image.Transform.QUAD, (*p[0], *p[3], *p[2], *p[1]), Image.Resampling.BICUBIC)

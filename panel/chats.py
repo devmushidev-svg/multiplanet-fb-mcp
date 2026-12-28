@@ -26,7 +26,7 @@ from .waia import motivo
 
 # cómo se le cuenta a la IA qué foto mandó
 QUE_ES = {"curriculum": "la hoja de currículum llena a mano", "borrador": "la foto de un borrador escrito a mano", "documento": "la foto de un documento impreso",
-          "topper": "la foto de un topper"}
+          "topper": "la foto de un topper", "identidad": "la foto de su identidad", "titulo": "la foto de un título", "retrato": "una foto de su cara, tipo carnet"}
 
 GUARDAR_FOTOS = timedelta(days=90)  # y el texto de los documentos
 GUARDAR_TEXTO = timedelta(days=365)
@@ -488,8 +488,8 @@ class Chats(Base):
                 "papeles": [m for m in ahora if m["tipo"] == "document" and not m["mio"]][-8:], "del_cliente": any(not m["mio"] for m in ahora)}
 
     def por_mirar(self, t: dict, c: dict) -> list[tuple[int, Path]]:
-        """Las fotos nuevas del cliente que nadie ha visto qué son: (mensaje, copia chica). Las tres últimas alcanzan para saber qué quiere."""
-        fotos = [m for m in c["mensajes"] if m["foto"] in t["fotos"] and not m["mio"] and not m["borrado"]][-3:]
+        """Las fotos nuevas del cliente que nadie ha visto qué son: (mensaje, copia chica). Las seis últimas alcanzan para saber qué quiere."""
+        fotos = [m for m in c["mensajes"] if m["foto"] in t["fotos"] and not m["mio"] and not m["borrado"]][-6:]
         return [(m["id"], self.ruta_foto(m["foto"], chica=True)) for m in fotos if not m["que"]]
 
     def guardar_que(self, mensaje: int, que: str) -> None:

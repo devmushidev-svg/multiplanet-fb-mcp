@@ -156,9 +156,14 @@ def _claro(color: str) -> str:
     return "".join(f"{round(255 - (255 - int(color[i:i + 2], 16)) * .18):02x}" for i in (1, 3, 5))
 
 
-def a_word(texto: str, como: dict | None = None) -> bytes:
-    """Un .docx con ese estilo y el formato que trae el texto: # título, ## subtítulo, ^ centrado, > derecha, - viñeta, **negrita**, | tablas |, [dato], [membrete], [portada] y [firma]."""
+def a_word(texto: str, como: dict | None = None, hojas: list[list[tuple[bytes, float]]] = (), retrato: bytes | None = None) -> bytes:
+    """Un .docx con ese estilo y el formato que trae el texto: # título, ## subtítulo, ^ centrado, > derecha, - viñeta, **negrita**, | tablas |, [dato], [membrete], [portada], [hoja] y [firma].
+    `hojas`: fotos que van aparte, cada una en su hoja o varias juntas, con su ancho en cm. `retrato`: la foto de la persona, arriba a la derecha."""
+    from PIL import Image  # solo aquí: el proceso que lee archivos raros no la ocupa
+    imagenes: list[bytes] = []
     e = estilo(como)
+    if retrato:  # para que con la foto siga cabiendo en una hoja
+        e["interlineado"] = max(1, e["interlineado"] - .15)
     normal, grande, color = round(e["tamano"] * 2), round(e["titulo"] * 2), "" if e["color"] == "#000000" else f'<w:color w:val="{e["color"][1:]}"/>'
     ancho_hoja, alto_hoja = (round(x * 567) for x in (reversed(PAPELES_DOC[e["papel"]]) if e["acostada"] else PAPELES_DOC[e["papel"]]))
     margen, subraya, tenue = round(e["margen"] * 567), '<w:u w:val="single"/>', _claro(e["color"])
@@ -198,6 +203,18 @@ def a_word(texto: str, como: dict | None = None) -> bytes:
             "<w:tr>" + "".join(f'<w:tc><w:tcPr><w:tcW w:w="{x}" w:type="dxa"/>{"" if i else fondo}</w:tcPr>{parrafo(letras(c.replace("**", "") if not i else c, not i), "" if i else _CENTRO, 40, antes=40, linea=260)}</w:tc>'
                                for c, x in zip(f + [""] * (ancho - len(f)), anchos)) + "</w:tr>" for i, f in enumerate(filas)) +
             "</w:tbl>" + parrafo(""))
+    salto = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
+
+    def foto(datos: bytes, ancho: float, lado: str = _CENTRO, despues: int = 0) -> str:
+        with Image.open(io.BytesIO(datos), formats=["JPEG"]) as im:
+            ancho = min(ancho, ancho_hoja / 567 - 2 * e["margen"], (alto_hoja / 567 - 2 * e["margen"] - .6) * im.width / im.height)
+            x, y = round(ancho * 360000), round(ancho * im.height / im.width * 360000)
+        imagenes.append(datos)
+        n = len(imagenes)
+        return parrafo(f'<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{x}" cy="{y}"/><wp:docPr id="{n}" name="Foto {n}"/><a:graphic><a:graphicData '
+                       f'uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="{n}" name="Foto {n}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill>'
+                       f'<a:blip r:embed="foto{n}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{x}" cy="{y}"/></a:xfrm><a:prstGeom prst="rect">'
+                       '<a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>', lado, despues, linea=240)
     cuerpo, filas = [], []
     renglones = [*texto.strip().splitlines(), ""]
     for n, t in enumerate(renglones):
@@ -223,7 +240,9 @@ def a_word(texto: str, como: dict | None = None) -> bytes:
                 cuerpo.append(parrafo("", antes=round((alto_hoja - 2 * margen) * .3), despues=0))
                 cuerpo.append(parrafo(letras(nombre, True, 96, color), _CENTRO, 400, linea=260))
                 cuerpo += [parrafo(letras(x, tamano=36), _CENTRO, 120, linea=260) for x in otros]
-                cuerpo.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
+                cuerpo.append(salto)
+        elif t.lower() == "[hoja]":
+            cuerpo.append(salto)
         elif marca.lower() == "[dato":
             que, _, valor = resto.strip().replace("**", "").partition(":")
             lado = round((ancho_hoja - 2 * margen) * .4)
@@ -243,15 +262,29 @@ def a_word(texto: str, como: dict | None = None) -> bytes:
             cuerpo.append(parrafo(letras("•\t" + t[2:]), despues=60, sangria='<w:ind w:left="567" w:hanging="283"/>'))
         elif t:
             cuerpo.append(parrafo(letras(t), _PAREJO if len(t) > 90 else "", normal * (14 if len(t) > 90 else 0 if sigue and re.match(r"[^#^>|\[-]", sigue) else 8)))
+    if retrato:  # después de la portada, si la hay
+        donde = cuerpo.index(salto) + 1 if salto in cuerpo[:6] else 0
+        cuerpo.insert(donde, foto(retrato, 3, _DERECHA))
+    for h in hojas:
+        cuerpo.append(salto if cuerpo else "")
+        cuerpo += [foto(datos, ancho, despues=400 if k < len(h) - 1 else 0) for k, (datos, ancho) in enumerate(h)]
     b = io.BytesIO()
     with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
         inicio = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         z.writestr("[Content_Types].xml", inicio + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType='
-                   '"application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType='
+                   '"application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="jpg" ContentType="image/jpeg"/><Override PartName="/word/document.xml" ContentType='
                    '"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
         z.writestr("_rels/.rels", inicio + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type='
                    '"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
-        z.writestr("word/document.xml", inicio + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + "".join(cuerpo) +
+        if imagenes:
+            z.writestr("word/_rels/document.xml.rels", inicio + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + "".join(
+                f'<Relationship Id="foto{n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/foto{n}.jpg"/>' for n in range(1, len(imagenes) + 1)) +
+                "</Relationships>")
+            for n, datos in enumerate(imagenes, 1):
+                z.writestr(f"word/media/foto{n}.jpg", datos)
+        z.writestr("word/document.xml", inicio + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+                   'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+                   'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>' + "".join(cuerpo) +
                    '<w:sectPr>' + f'<w:pgSz w:w="{ancho_hoja}" w:h="{alto_hoja}"{" w:orient=" + chr(34) + "landscape" + chr(34) if e["acostada"] else ""}/>' +
                    f'<w:pgMar w:top="{margen}" w:right="{margen}" w:bottom="{margen}" w:left="{margen}" w:header="567" w:footer="567" '
                    'w:gutter="0"/></w:sectPr></w:body></w:document>')

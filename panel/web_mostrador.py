@@ -74,16 +74,25 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ia: IA, chats: Chats | None = None
     async def topper(request, sesion):
         return pagina(ver.topper(sesion, ia.lista(), ia.quedan(), ia.busca(), al_lado(request)), fotos_de_afuera=ia.busca(), al_lado=al_lado(request))
 
-    @ruta("/panel/texto", ["GET", "POST"], equipo=True, maximo=400_000)
+    @ruta("/panel/texto", ["GET", "POST"], equipo=True, maximo=12 * 1024 * 1024)
     async def texto(request: Request, sesion, form=None):
         if form is None:
             m = request.query_params.get("mensaje", "")
             previo = chats.contenido(int(m)) if chats and m.isascii() and m.isdecimal() and len(m) < 10 else ""
             return pagina(ver.texto(sesion, ia.lista(), previo, al_lado=al_lado(request)), al_lado=al_lado(request))
-        escrito = str(form.get("texto", ""))
-        if not escrito.strip():
-            return pagina(ver.texto(sesion, ia.lista(), "", ("error", "Todavía no hay nada escrito."), al_lado(request)), 409, al_lado=al_lado(request))
-        return Response(a_word(escrito, json_de(form.get("estilo"))), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        # las hojas sumadas (cédula, título, fotos) vienen como archivos; `hojas` dice cuáles van juntas y de qué ancho
+        escrito, imagenes = str(form.get("texto", "")), [await a.read() for a in form.getlist("imagen")[:40] if hasattr(a, "read")]
+        try:
+            hojas = [[(imagenes[int(n)], float(ancho)) for n, ancho in h] for h in json.loads(str(form.get("hojas") or "[]"))][:40]
+            retrato = imagenes[int(form["retrato"])] if form.get("retrato") else None
+            if not escrito.strip() and not hojas:
+                raise Conflicto("Todavía no hay nada escrito.")
+            word = await asyncio.to_thread(a_word, escrito, json_de(form.get("estilo")), hojas, retrato)
+        except Conflicto as e:
+            return pagina(ver.texto(sesion, ia.lista(), "", ("error", str(e)), al_lado(request)), 409, al_lado=al_lado(request))
+        except (ValueError, TypeError, IndexError, KeyError, OSError):
+            return pagina(ver.texto(sesion, ia.lista(), escrito, ("error", "Una de las fotos no se pudo poner en el Word."), al_lado(request)), 409, al_lado=al_lado(request))
+        return Response(word, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         headers={"Content-Disposition": 'attachment; filename="documento.docx"'})
 
     @ruta("/panel/ia/hacer", ["POST"], equipo=True, maximo=2 * MAX_FOTO + 100_000)
@@ -106,6 +115,10 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ia: IA, chats: Chats | None = None
                 r = {"pedido": await ia.pedido(str(form.get("texto", "")))}
             elif que == "transcribir":
                 r = {"texto": re.sub(r" ?~~.+?~~", "", await ia.transcribir(foto))}
+            elif que == "que_es":
+                r = {"que": await ia.que_es(foto)}
+            elif que == "escanear":
+                r = {"imagen": await ia.escanear(foto, form.get("tarjeta") == "1")}
             elif que == "documento":
                 r = await ia.documento(fotos, str(form.get("dicho", "")))
             elif que == "cambiar":
