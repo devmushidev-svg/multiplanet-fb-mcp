@@ -1,4 +1,4 @@
-"""Los archivos fijos del panel: estilos, letras, dibujos y la oficina en 3D. Cada enlace lleva la huella del archivo,
+"""Los archivos fijos del panel: estilos, letras, el logo y la oficina en 3D. Cada enlace lleva la huella del archivo,
 así el celular lo guarda para siempre y baja uno nuevo solo cuando cambió."""
 
 from __future__ import annotations
@@ -12,12 +12,10 @@ from pathlib import Path
 from .cola import ROLES
 
 CARPETA = Path(__file__).parent / "estaticos"
-DIBUJOS = ("impresion", "documento", "topper", "papeleria", "detalle", "globos", "flores", "otro", "calcular", "calendario",
-           "resultados", "productos", "actividad", "publicaciones", "buscar", "bien", "ajustes", "regla", "chats")
-_LUGAR = {"panel.css": "panel.css", "panel.js": "panel.js", "oficina.js": "oficina.js.gz",
-          **{f"{n}.woff2": f"fuentes/{n}.woff2" for n in ("gabarito", "figtree")},
-          **{f"{n}.webp": f"dibujos/{n}.webp" for n in (*DIBUJOS, *ROLES, "oficina-dia", "oficina-noche")}}
-_TIPO = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2", ".webp": "image/webp"}
+_LUGAR = {"panel.css": "panel.css", "panel.js": "panel.js", "oficina.js": "oficina.js.gz", "logo.svg": "logo.svg", "geist.woff2": "fuentes/geist.woff2",
+          **{f"{n}.webp": f"dibujos/{n}.webp" for n in (*ROLES, "oficina-dia", "oficina-noche")}}
+_TIPO = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2", ".webp": "image/webp",
+         ".svg": "image/svg+xml"}
 
 
 @cache

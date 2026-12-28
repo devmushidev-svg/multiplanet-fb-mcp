@@ -267,19 +267,19 @@ compu con `ipconfig` y abrí `http://ESA_IP:8000/panel`. Sin HTTPS la contraseñ
 
 En Linux o Mac es igual, con `python3 -m venv venv`, `venv/bin/python` y `export VARIABLE=valor`.
 
-### La oficina en 3D y los dibujos
+### La oficina en 3D
 
-La oficina de **Hoy** muestra lo que está haciendo cada agente de verdad (`/panel/oficina.json`, solo lectura y solo para el
+La oficina de **Agentes** muestra lo que está haciendo cada agente de verdad (`/panel/oficina.json`, solo lectura y solo para el
 dueño). «Ver un día» es un ejemplo: no crea ni cambia nada. Sin 3D o sin JavaScript queda un dibujo fijo con los mismos enlaces.
 
-El servidor no necesita Node: `panel/estaticos` ya trae todo hecho. Para cambiar la oficina o los dibujos:
+El servidor no necesita Node: `panel/estaticos` ya trae todo hecho. Para cambiar la oficina:
 
 ```bash
 cd arte && npm ci && npm run construir   # la oficina (Three.js, licencia MIT)
-npm run dibujos                          # íconos, retratos y fotos de ejemplo; necesita Playwright con Chromium
+npm run dibujos                          # la oficina fija, los retratos y los afiches de ejemplo; necesita Playwright con Chromium
 ```
 
-Las letras Gabarito y Figtree son libres (SIL OFL, en `panel/estaticos/fuentes`).
+La letra Geist es libre (SIL OFL, en `panel/estaticos/fuentes`).
 
 ### Pruebas automáticas
 

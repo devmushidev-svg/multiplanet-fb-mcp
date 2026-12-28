@@ -44,7 +44,7 @@ class VistasPedidos:
         return " · ".join([TIPOS[p["tipo"]][0], *([p["detalle"]] if p["detalle"] else datos[:3])])
 
     def boleto(self, p: dict, elegido: int | None = None) -> Html:
-        """Un pedido como un boleto: el talón dice cuándo, lo demás qué y cuánto."""
+        """Un pedido en una fila: cuándo, qué es, de quién, cómo va y cuánto debe."""
         cerrado = p["estado"] in CERRADOS
         tarde = p["cuando"] == "atrasado" and not cerrado
         dia = p["dia"] and self._dia(p["dia"])
@@ -52,7 +52,7 @@ class VistasPedidos:
             talon = [h("b", NOMBRE_ESTADO[p["estado"]], class_="corto"), dia and h("small", dia)]
         elif p["hora"]:
             numero, sufijo = hora_12(p["hora"]).split(" ", 1)
-            talon = [h("small", dia), h("b", numero), h("small", sufijo)]
+            talon = [h("span", h("b", numero), h("small", " ", sufijo)), h("small", dia)]
         else:
             talon = [h("b", dia, class_="corto"), h("small", "sin hora")] if dia else [h("b", "Sin fecha", class_="corto")]
         debe = p["saldo"] and h("span", "Debe ", h("b", mostrar(p["saldo"]))) or (
@@ -60,16 +60,17 @@ class VistasPedidos:
             p["precio_centavos"] is None and not cerrado and "Sin precio") or ""
         return h("a",
                  h("div", talon, class_="talon"),
-                 h("div", dibujo(p["tipo"]),
-                   h("div", h("b", p["cliente"], class_="cliente"), h("p", self._corto(p), class_="que"),
-                     h("p", tarde and h("span", self._tarde(p), class_="et tarde"),
+                 h("img", src=f"/panel/pedidos/foto/{p['fotos'][0]['sha']}?m=1", alt="", loading="lazy", class_="muestra") if p["fotos"] else
+                 dibujo(p["tipo"]),
+                 h("div", h("b", p["cliente"], class_="cliente"), h("p", self._corto(p), class_="que")),
+                 h("p", tarde and h("span", self._tarde(p), class_="et tarde"),
                        p["estado"] in ("haciendo", "listo") and h(
                            "span", NOMBRE_ESTADO[p["estado"]] + (f" · {p['responsable']}" if p["responsable"] and
                                                                  p["estado"] == "haciendo" else ""), class_=f"et {p['estado']}"),
                        p["falta"] and not cerrado and h("span", f"Falta: {p['falta'][0][0].lower()}"
                                                         + (f" y {len(p['falta']) - 1} más" if len(p["falta"]) > 1 else ""),
-                                                        class_="et falta"), debe and h("span", debe, class_="debe"),
-                       class_="marcas")), class_="cuerpo"),
+                                                        class_="et falta"), class_="marcas"),
+                 h("span", debe, class_="debe"),
                  href=f"/panel/pedidos/{p['id']}", class_="boleto" + (" atrasado" if tarde else " es-hoy" if p["cuando"] == "hoy"
                                                                      and not cerrado else ""),
                  aria_current="true" if p["id"] == elegido else None)
@@ -111,7 +112,7 @@ class VistasPedidos:
                                                             "olvida."), dibujo="detalle")]
         hoy = self.p.local()
         return self.m.pagina(
-            "pedidos", "Pedidos", filtros, *cuerpo, sesion=sesion, aviso=aviso, adorno="detalle", clase="de-pedidos",
+            "pedidos", "Pedidos", filtros, *cuerpo, sesion=sesion, aviso=aviso, clase="de-pedidos",
             junto=[h("p", f"{DIAS_LARGOS[hoy.weekday()].capitalize()} {hoy.day} de {MESES[hoy.month - 1]}"), buscador,
                    h("a", icono("mas"), "Anotar pedido", href="/panel/pedidos/nuevo", class_="boton principal anotar")])
 
@@ -128,7 +129,7 @@ class VistasPedidos:
     def _opciones(nombre: str, opciones, elegida: str | None, con_icono: bool = False, exigido: bool = False) -> Html:
         """Botones grandes en vez de un menú desplegable: se ve todo y se elige de un toque."""
         return h("div", (h("label", h("input", type="radio", name=nombre, value=v, checked=v == elegida, required=exigido),
-                           h("span", con_icono and dibujo(v), n)) for v, n in opciones), class_="elegibles" + (" con-dibujo" if con_icono else ""))
+                           h("span", con_icono and icono(v), n)) for v, n in opciones), class_="elegibles" + (" con-dibujo" if con_icono else ""))
 
     def _campos_del_tipo(self, tipo: str, valor) -> Html:
         def campo(c: reglas.Campo) -> Html:
@@ -191,7 +192,7 @@ class VistasPedidos:
               method="post", enctype="multipart/form-data", action="/panel/pedidos/nuevo", class_="ficha pedido",
               data_una_vez=True),
             sesion=sesion, aviso=aviso, volver=f"/panel/chats/{v['chat']}" if v.get("fotos_chat") is not None else "/panel/pedidos",
-            clase="angosta", adorno="papeleria")
+            clase="angosta")
 
     def editar(self, sesion, p: dict, aviso=None, precio: str | None = None) -> Html:
         g = lambda k: str(p.get(k) or "")  # noqa: E731
@@ -221,8 +222,7 @@ class VistasPedidos:
                 self._opciones("tipo", [(t, TIPOS[t][0]) for t in TIPOS], p["tipo"], True), class_="mas"),
               h("div", h("button", "Guardar cambios", class_="principal"), class_="pie-form"),
               method="post", action=f"/panel/pedidos/{p['id']}/editar", class_="ficha pedido", data_una_vez=True),
-            sesion=sesion, aviso=aviso, volver=f"/panel/pedidos/{p['id']}", clase="angosta",
-            adorno=p["tipo"] if p["tipo"] in TIPOS else "otro")
+            sesion=sesion, aviso=aviso, volver=f"/panel/pedidos/{p['id']}", clase="angosta")
 
     # -- ficha -----------------------------------------------------------------------------
 
@@ -360,7 +360,7 @@ class VistasPedidos:
             "pedidos", p["cliente"], camino, h("div", h("div", reparo, falta, detalle, fotos, class_="col"),
                                        h("div", self._dinero(sesion, p), self._mensajes(p), otros, historia, class_="col"),
                                        class_="columnas"),
-            sesion=sesion, aviso=aviso, volver="/panel/pedidos", clase="ficha-pedido", adorno=p["tipo"],
+            sesion=sesion, aviso=aviso, volver="/panel/pedidos", clase="ficha-pedido",
             barra=self._siguiente(sesion, p) or None,
             junto=[cabeza, h("aside", h("h2", "Pendientes"), self._grupos(abiertos, p["id"]), class_="al-lado")])
 
@@ -408,19 +408,19 @@ class VistasPedidos:
             form if tarifas else vacio("Todavía no hay tarifas.", h("p", "Agregá abajo cuánto cobran por página." if
                                                                     sesion["dueno"] else "Pedile al dueño que las ponga."),
                                        dibujo="calcular"),
-            editar, sesion=sesion, aviso=aviso, clase="angosta", adorno="calcular",
+            editar, sesion=sesion, aviso=aviso, clase="angosta",
             volver="/panel/pedidos" if self.m._todo(sesion) else None)
 
     # -- del dueño -------------------------------------------------------------------------
 
     def ajustes(self, sesion) -> Html:
         dueno, todo = sesion["dueno"], self.m._todo(sesion)
-        enlaces = [todo and ("regla", "Agentes", "Quién trabaja, sus reglas y su conexión", "/panel/agentes"),
+        enlaces = [todo and ("agentes", "Agentes", "Quién trabaja, sus reglas y su conexión", "/panel/agentes"),
                    todo and ("productos", "Productos y precios", "De aquí salen los precios que se publican", "/panel/productos"),
                    ("calcular", "Calcular impresión", "Contar páginas y cobrar bien" + (". Tus tarifas" if dueno else ""),
                     "/panel/calcular"),
                    dueno and ("chats", "WhatsApp", "Conectar las líneas y ver los chats", "/panel/chats/conexion"),
-                   dueno and ("otro", "Equipo", "Quién puede entrar a los pedidos", "/panel/equipo"),
+                   dueno and ("gente", "Equipo", "Quién puede entrar a los pedidos", "/panel/equipo"),
                    dueno and ("resultados", "Cómo van los pedidos", "Atrasos y qué piden más", "/panel/pedidos/numeros"),
                    todo and ("actividad", "Actividad", "Todo lo que hicieron los agentes y vos", "/panel/actividad")]
         return self.m.pagina(
@@ -428,7 +428,7 @@ class VistasPedidos:
             h("ul", (h("li", h("a", dibujo(i), h("div", h("b", n), h("p", d, class_="tenue")), icono("sigue"), href=r))
                      for i, n, d, r in filter(None, enlaces)), class_="menu"),
             h("form", csrf(sesion), h("button", icono("salir"), f"Salir ({sesion['usuario']})"), method="post",
-              action="/panel/salir"), sesion=sesion, clase="angosta", adorno="ajustes")
+              action="/panel/salir"), sesion=sesion, clase="angosta")
 
     def equipo(self, sesion, aviso=None) -> Html:
         gente = self.p.equipo()
@@ -447,7 +447,7 @@ class VistasPedidos:
                                            autocomplete="new-password"), h("small", "Al menos 8 caracteres.")),
                 h("button", "Guardar", class_="principal"), method="post", action="/panel/equipo", class_="ficha",
                 data_una_vez=True)),
-            sesion=sesion, aviso=aviso, clase="angosta", volver="/panel/ajustes", adorno="otro")
+            sesion=sesion, aviso=aviso, clase="angosta", volver="/panel/ajustes")
 
     def numeros(self, sesion) -> Html:
         n = self.p.numeros()
@@ -461,7 +461,7 @@ class VistasPedidos:
                 h("li", h("span", nombre), h("meter", str(c), min=0, max=mayor, value=c), h("b", c))
                 for nombre, c in n["por_tipo"]), class_="barras"))]
         return self.m.pagina("ajustes", "Cómo van los pedidos", h("p", f"Últimos {n['dias']} días.", class_="tenue"), *cuerpo,
-                             sesion=sesion, clase="angosta", volver="/panel/ajustes", adorno="resultados")
+                             sesion=sesion, clase="angosta", volver="/panel/ajustes")
 
 
 def _url(s: str) -> str:

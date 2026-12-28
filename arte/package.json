@@ -5,7 +5,7 @@
   "description": "La oficina 3D y los dibujos del panel. El resultado se guarda en ../panel/estaticos: el servidor no necesita Node.",
   "scripts": {
     "construir": "esbuild src/oficina.js --bundle --minify --format=esm --target=es2020 --legal-comments=eof | gzip -9n > ../panel/estaticos/oficina.js.gz",
-    "dibujos": "node dibujar.mjs"
+    "dibujos": "node dibujar.mjs && node ejemplos.mjs"
   },
   "dependencies": {
     "esbuild": "0.27.2",

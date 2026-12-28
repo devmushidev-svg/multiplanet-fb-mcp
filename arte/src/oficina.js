@@ -68,10 +68,6 @@ class Oficina {
       for (const d of [-1, 1]) g.pon(aro(w * .15, w * .05, 6.3, 14), b, [d * w * .13, al + w * .1, 0], [0, 0, d * .5]);
       const m = g.malla(brillo); m.position.set(MOSTRADOR.x + x, 1.05 + y, MOSTRADOR.z + z); m.rotation.y = i * .35; m.visible = false; s.add(m); this.regalos.push(m);
     });
-    // nubes y planetas alrededor: van pegados a la cámara para que siempre enmarquen
-    this.fondo = new Group(); s.add(this.fondo); this.nubes = [];
-    const nube = (e) => { const n = lote(); [[0, 0, .5], [.55, -.08, .38], [-.55, -.1, .4], [.25, .28, .36], [-.25, .22, .32], [.95, -.2, .22], [-.92, -.2, .24]].forEach(([x, y, k]) => n.pon(bola(k, 18), "#ffffff", [x, y, 0], [0, 0, 0], [1, .86, .7])); const m = n.malla(undefined, false); m.scale.setScalar(e); return m; };
-    for (const [x, y, z, e] of [[-.44, -.36, 26, 1.05], [.4, -.42, 26, 1.35], [.1, -.53, 26, 1.0], [-.4, .3, -30, .75], [.43, .2, -30, .6]]) { const n = nube(e); n.userData = { x, y, z }; this.fondo.add(n); this.nubes.push(n); }
     // luces
     this.ambiente = new HemisphereLight(); this.sol = new DirectionalLight(); this.lampara = new PointLight("#ffb84d", 0, 9, 1.4);
     this.sol.position.set(10.5, 13, 11); this.sol.target.position.set(L / 2, 0, L / 2); this.sol.castShadow = true; this.sol.shadow.mapSize.set(2048, 2048);
@@ -138,7 +134,7 @@ class Oficina {
     this.w = w; this.h = h;
     this.r.setPixelRatio(this.caja.hasAttribute("data-foto") ? devicePixelRatio : Math.min(devicePixelRatio, this.lento > 2 ? 1 : 2));
     this.r.setSize(w, h, false);
-    const compu = matchMedia("(min-width: 900px)").matches, aire = +this.caja.dataset.aire || 0, alto = aire && (compu ? 90 : aire), pie = aire && (compu ? 60 : 74); // lo que tapan el saludo y los botones
+    const compu = matchMedia("(min-width: 900px)").matches, aire = +this.caja.dataset.aire || 0, alto = aire, pie = aire && (compu ? 20 : 74); // lo que tapan el saludo y los botones
     this.base = Math.max(compu ? 13.6 : 12.5, (10.3 / (h - alto - pie)) * w); // ancho del mundo a la vista: que quepa a lo ancho y a lo alto
     this.sube = ((alto - pie) / 2) / w * this.base;
     this.una();
@@ -155,8 +151,7 @@ class Oficina {
     c.left = -W / 2; c.right = W / 2; c.top = H / 2 + this.subida; c.bottom = -H / 2 + this.subida;
     c.position.set(this.mira.x + Math.sin(a) * 14, this.mira.y + 8.6, this.mira.z + Math.cos(a) * 14);
     c.lookAt(this.mira); c.updateProjectionMatrix(); c.updateMatrixWorld();
-    this.fondo.position.copy(c.position); this.fondo.quaternion.copy(c.quaternion);
-    this.nubes.forEach((n, i) => { const u = n.userData; n.position.set(u.x * this.base * 1.02 + Math.sin(this.t * .12 + i * 2) * .35, u.y * Math.min(this.base / asp, 12.5) + (u.y > 0 ? this.sube * 1.2 : .2) + Math.sin(this.t * .3 + i) * .06, u.z); });
+
   }
   etiquetas() {
     const v = new Vector3();
@@ -278,5 +273,5 @@ class Oficina {
 
 for (const c of document.querySelectorAll(".oficina[data-estado]")) {
   const arranca = () => { try { window.oficina = new Oficina(c); } catch (e) { console.warn("Sin 3D en este aparato; queda el dibujo.", e); c.classList.add("sin-3d"); } };
-  (document.fonts?.load ? document.fonts.load("800 40px Gabarito").then(arranca, arranca) : arranca());
+  (document.fonts?.load ? document.fonts.load("700 40px Geist").then(arranca, arranca) : arranca());
 }

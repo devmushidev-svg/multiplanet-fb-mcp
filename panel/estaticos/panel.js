@@ -1,6 +1,5 @@
 // Mejoras opcionales: sin JavaScript todo funciona igual. La protección real está en el servidor.
 document.documentElement.classList.add("js");
-const quieto = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const crear = (etiqueta, clase, texto) => Object.assign(document.createElement(etiqueta), { className: clase, textContent: texto || "" });
 const temblar = (e) => { e.classList.remove("tiembla"); void e.offsetWidth; e.classList.add("tiembla"); navigator.vibrate?.(30); };
 
@@ -48,19 +47,6 @@ for (const f of document.querySelectorAll("form.deslizar")) {
   };
   riel.addEventListener("pointerup", soltar);
   riel.addEventListener("pointercancel", soltar);
-}
-
-// Al aprobar, un poco de confeti.
-const listo = document.querySelector(".nota.bien[role=status]");
-if (listo && !quieto && /^(Aprobada|Listo|Guardad)/.test(listo.textContent.trim())) {
-  const r = listo.getBoundingClientRect(), k = ["#ffc22e", "#ff8375", "#35b28c", "#4f8df5", "#8b6bf2", "#ff8fb4"];
-  for (let i = 0; i < 26; i++) {
-    const p = crear("i", "confeti");
-    Object.assign(p.style, { position: "fixed", zIndex: 20, left: `${r.left + 28}px`, top: `${r.top + 20}px`, width: "9px", height: i % 3 ? "9px" : "14px", borderRadius: i % 2 ? "50%" : "3px", background: k[i % 6], pointerEvents: "none" });
-    document.body.append(p);
-    const a = -Math.PI * Math.random(), v = 90 + Math.random() * 190;
-    p.animate([{ transform: "none", opacity: 1 }, { transform: `translate(${Math.cos(a) * v + 60}px, ${Math.sin(a) * v}px) rotate(${v}deg)`, opacity: 1, offset: .45, easing: "ease-in" }, { transform: `translate(${Math.cos(a) * v * 1.3 + 70}px, ${Math.sin(a) * v + 380}px) rotate(${v * 4}deg)`, opacity: 0 }], { duration: 1500 + Math.random() * 700, easing: "cubic-bezier(.1,.8,.3,1)" }).onfinish = () => p.remove();
-  }
 }
 
 // La oficina avisa a quién tocaron; aquí se abre su hoja.

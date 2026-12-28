@@ -3,7 +3,7 @@ import { CanvasTexture, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Pl
 import { aro, bola, brillo, caja, capsula, cilindro, cono, lote, torno } from "./piezas.js";
 
 export const L = 8.6, ALTO = 3.5;          // lado del cuarto y alto de las paredes
-const MIEL = "#f0aa52", MIEL2 = "#d98f3a", ROBLE = "#c77f35", CREMA = "#fff1da", NOCHE = "#231c3d", CORAL = "#ff7f6a",
+const BORDE = "#ffffff", MIEL = "#e0b071", MIEL2 = "#b98849", CREMA = "#fff1da", NOCHE = "#231c3d", CORAL = "#ff7f6a",
   MENTA = "#35b28c", HOJA = "#2f9e63", HOJA2 = "#55c07c", AZUL = "#4f8df5", MANGO = "#ffc22e", PAPEL = "#ffffff";
 const CUARTO = Math.PI / 2;
 
@@ -70,23 +70,23 @@ export function construir() {
   const toca = (x, z, w, d, f = .34) => contactos.push([x, z, w, d, f]);
 
   // piso de tablas, plataforma y paredes
-  l.pon(caja(L + .5, .34, L + .5, .1), ROBLE, [L / 2 - .02, -.24, L / 2 - .02]);
-  l.pon(caja(L + .9, .2, L + .9, .1), CREMA, [L / 2 - .02, -.48, L / 2 - .02]);
-  const tablas = ["#f3bd78", "#efb36a", "#f6c688", "#eaaa5f", "#f1b870"];
+  l.pon(caja(L + .5, .34, L + .5, .1), "#aab2cf", [L / 2 - .02, -.24, L / 2 - .02]);
+  l.pon(caja(L + .9, .2, L + .9, .1), PAPEL, [L / 2 - .02, -.48, L / 2 - .02]);
+  const tablas = ["#d9c3a5", "#d3bb9b", "#dfcbb0", "#ccb291", "#d6bf9f"];
   for (let i = 0; i < 14; i++) { const a = L / 14; let z = 0, k = i; while (z < L - .01) { const largo = Math.min(L - z, z === 0 ? 1.2 + (i * 37 % 5) * .42 : 2.8); l.pon(caja(a - .016, .1, largo - .016, .012), tablas[(k * 3 + i) % 5], [a * (i + .5), -.05, z + largo / 2]); z += largo; k++; } }
   const G = .26;
-  // pared derecha con ventanal, pared izquierda color coral
-  const pd = "#ffe9c9", v = { x0: 3.55, x1: 6.55, y0: 1.45, y1: 3.0 };
+  // paredes claras: contrastan con el azul marino de la página
+  const pd = "#f4f6fb", v = { x0: 3.55, x1: 6.55, y0: 1.45, y1: 3.0 };
   l.pon(caja(v.x0 + G, ALTO, G, .02), pd, [(v.x0 - G) / 2, ALTO / 2, -G / 2]);
   l.pon(caja(L - v.x1, ALTO, G, .02), pd, [(v.x1 + L) / 2, ALTO / 2, -G / 2]);
   l.pon(caja(v.x1 - v.x0, v.y0, G, .001), pd, [(v.x0 + v.x1) / 2, v.y0 / 2, -G / 2]);
   l.pon(caja(v.x1 - v.x0, ALTO - v.y1, G, .001), pd, [(v.x0 + v.x1) / 2, (ALTO + v.y1) / 2, -G / 2]);
-  l.pon(caja(G, ALTO, L, .02), CORAL, [-G / 2, ALTO / 2, L / 2]);
+  l.pon(caja(G, ALTO, L, .02), "#dfe4f3", [-G / 2, ALTO / 2, L / 2]);
   // zócalo de madera, remate y listones
-  l.pon(caja(L, .2, .07, .02), MIEL, [L / 2, .1, .035]).pon(caja(.07, .2, L, .02), MIEL, [.035, .1, L / 2]);
-  l.pon(caja(L + .62, .3, .52, .07), MIEL, [L / 2 - .08, ALTO + .12, -.13]).pon(caja(.52, .3, L + .62, .07), MIEL, [-.13, ALTO + .12, L / 2 - .08]);
-  l.pon(caja(.34, ALTO + .2, .34, .05), MIEL2, [L + .04, ALTO / 2 - .05, -.13]).pon(caja(.34, ALTO + .2, .34, .05), MIEL2, [-.13, ALTO / 2 - .05, L + .04]);
-  for (let i = 0; i < 29; i++) l.pon(caja(.035, 1.0, .2, .012), "#f4735e", [.017, .7, .3 + i * .285]); // friso
+  l.pon(caja(L, .2, .07, .02), BORDE, [L / 2, .1, .035]).pon(caja(.07, .2, L, .02), BORDE, [.035, .1, L / 2]);
+  l.pon(caja(L + .62, .3, .52, .07), BORDE, [L / 2 - .08, ALTO + .12, -.13]).pon(caja(.52, .3, L + .62, .07), BORDE, [-.13, ALTO + .12, L / 2 - .08]);
+  l.pon(caja(.34, ALTO + .2, .34, .05), BORDE, [L + .04, ALTO / 2 - .05, -.13]).pon(caja(.34, ALTO + .2, .34, .05), BORDE, [-.13, ALTO / 2 - .05, L + .04]);
+  for (let i = 0; i < 29; i++) l.pon(caja(.035, 1.0, .2, .012), "#c6cee6", [.017, .7, .3 + i * .285]); // friso
   l.pon(caja(.09, .08, L, .02), PAPEL, [.045, 1.24, L / 2]);
   // marco de la ventana y cortinas
   for (const y of [v.y0, v.y1]) l.pon(caja(v.x1 - v.x0 + .24, .12, .4, .03), PAPEL, [(v.x0 + v.x1) / 2, y, -.1]);
@@ -208,9 +208,9 @@ export function construir() {
   pegar(.6, .8, [.073, 2.5, 7.0], 1, (x, w, h) => { x.fillStyle = "#ffe3ec"; x.fillRect(0, 0, w, h); for (let i = 0; i < 6; i++) { x.fillStyle = "#e8447a"; x.beginPath(); x.ellipse(w / 2 + Math.cos(i) * 26, h * .36 + Math.sin(i) * 26, 21, 15, i, 0, 7); x.fill(); } x.fillStyle = "#ffc22e"; x.beginPath(); x.arc(w / 2, h * .36, 15, 0, 7); x.fill(); x.fillStyle = "#35b28c"; x.fillRect(w / 2 - 4, h * .58, 8, h * .36); });
   pegar(.44, .44, [.073, 2.28, 7.9], 1, (x, w, h) => { x.fillStyle = "#e9fbf3"; x.fillRect(0, 0, w, h); x.strokeStyle = "#35b28c"; x.lineWidth = 14; x.lineCap = x.lineJoin = "round"; x.beginPath(); x.moveTo(24, 50); x.lineTo(42, 68); x.lineTo(74, 30); x.stroke(); });
   // rótulo sobre la pared
-  l.pon(caja(3.9, .82, .2, .1), "#2f3472", [5.05, ALTO + .74, -.13]).pon(caja(.12, .3, .1, .02), MIEL2, [3.6, ALTO + .3, -.13]).pon(caja(.12, .3, .1, .02), MIEL2, [6.5, ALTO + .3, -.13]);
+  l.pon(caja(3.9, .82, .2, .1), "#d93600", [5.05, ALTO + .74, -.13]).pon(caja(.12, .3, .1, .02), BORDE, [3.6, ALTO + .3, -.13]).pon(caja(.12, .3, .1, .02), BORDE, [6.5, ALTO + .3, -.13]);
   const rotulo = cartel(3.7, .62, lienzo(1184, 198, (x, w, h) => {
-    x.clearRect(0, 0, w, h); x.font = "800 148px Gabarito, system-ui, sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = "#ffc22e"; x.letterSpacing = "2px"; x.fillText("Multiplanet", w / 2, h / 2 + 4);
+    x.clearRect(0, 0, w, h); x.font = "700 140px Geist, system-ui, sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = "#ffffff"; x.fillText("Multiplanet", w / 2, h / 2 + 4);
   }), MeshBasicMaterial, { transparent: true });
   rotulo.position.set(5.05, ALTO + .74, -.02); g.add(rotulo);
   // focos colgados en la pared coral

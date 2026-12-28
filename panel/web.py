@@ -83,12 +83,11 @@ class Sitio:
                 try:
                     r = await self._atender(fn, request, publica, equipo, maximo)
                 except Prohibido:
-                    r = pagina(marco.mensaje("No se pudo", "La página venció. Volvé a abrirla e intentá otra vez.",
-                                             self.vista.hora()), 403)
+                    r = pagina(marco.mensaje("No se pudo", "La página venció. Volvé a abrirla e intentá otra vez."), 403)
                 except NoExiste as e:
-                    r = pagina(marco.mensaje("No está", str(e), self.vista.hora()), 404)
+                    r = pagina(marco.mensaje("No está", str(e)), 404)
                 except Conflicto as e:
-                    r = pagina(marco.mensaje("No se pudo", str(e), self.vista.hora()), 409)
+                    r = pagina(marco.mensaje("No se pudo", str(e)), 409)
                 for k, v in CABECERAS.items():
                     r.headers.setdefault(k, v)
                 return r
@@ -106,8 +105,7 @@ class Sitio:
             return ir("/panel/entrar")
         if not (sesion["dueno"] or equipo):
             return ir("/panel/pedidos") if request.method == "GET" else pagina(
-                marco.mensaje("Eso lo hace el dueño", "Tu usuario solo puede trabajar con pedidos.",
-                              self.vista.hora()), 403)
+                marco.mensaje("Eso lo hace el dueño", "Tu usuario solo puede trabajar con pedidos."), 403)
         if request.method != "POST":
             return await fn(request, sesion)
         form = await self.leer_form(request, maximo)
@@ -122,7 +120,7 @@ class Sitio:
 
     def _pantalla_entrar(self, error: str = "", codigo: int = 200) -> Response:
         token = secrets.token_urlsafe(24)
-        r = pagina(marco.entrar(token, error, self.vista.hora()), codigo)
+        r = pagina(marco.entrar(token, error), codigo)
         self._poner_cookie(r, self.cookie_previa, token, 3600)
         return r
 

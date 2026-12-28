@@ -481,3 +481,14 @@ def test_los_chats_salen_con_el_nombre_de_la_agenda(web, vivos):
     vivos.borrar_todo()
     vivos.recibir(recien("m4", de="50400000001"))
     assert vivos.recientes()[0]["titulo"] != "Ana Pérez"
+
+
+def test_chats_en_tres_columnas(web, vivos):
+    vivos.recibir(recien("t1", type="text", text={"body": "Primero"}, de="50400000001"))
+    vivos.recibir(recien("t2", type="text", text={"body": "<b>Segundo</b>"}, de="50400000002"))
+    lista = web.get("/panel/chats").text  # la lista abre de una vez el que más espera
+    assert "2 esperan respuesta" in lista and "Contestar en WhatsApp" in lista and "Fotos y documentos" in lista
+    assert len(re.findall(r'class="fila-chat[^"]*" aria-current="true"', lista)) == 1 and "<b>Segundo</b>" not in lista
+    buscado = web.get("/panel/chats?q=Primero").text
+    assert "Elegí un chat" in buscado and buscado.count("fila-chat") == 1
+    assert "2 clientes esperan respuesta" in web.get("/panel").text

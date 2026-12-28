@@ -1,4 +1,4 @@
-"""La oficina del inicio y los archivos fijos del panel."""
+"""La oficina de los agentes y los archivos fijos del panel."""
 
 import gzip
 import re
@@ -42,7 +42,7 @@ def test_la_oficina_muestra_lo_que_pasa_y_ningun_secreto(web, caminos):  # noqa:
     assert server.PANEL.almacen.actividad() == actividad and not server.PANEL.cola.tareas()  # mirar no cambia nada
     assert web.post("/panel/oficina.json").status_code in (404, 405)
     web.enviar("/panel/agentes", que="crear")
-    r, hoy = web.get("/panel/oficina.json"), web.get("/panel").text
+    r, hoy = web.get("/panel/oficina.json"), web.get("/panel/agentes").text
     assert r.json()["agentes"]["investigador"]["estado"] == "espera"
     assert not any(codigo(c) in r.text or codigo(c) in hoy for c in caminos.values())
 

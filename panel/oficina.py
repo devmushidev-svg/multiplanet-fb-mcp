@@ -91,7 +91,7 @@ def escena(e: dict, *encima) -> Html:
         h("div", h("p", resumen(e), class_="oficina-dice", aria_live="polite"),
           h("button", "Ver un día", type="button", data_simular=True, class_="solo-js"), class_="oficina-pie"),
         class_="oficina", data_estado=json.dumps(e, ensure_ascii=False), data_fuente="/panel/oficina.json", data_hora=e["hora"],
-        data_aire=104, aria_label="La oficina de los agentes")
+        data_aire=30, aria_label="La oficina de los agentes")
 
 
 def hojas(e: dict) -> list[Html]:
