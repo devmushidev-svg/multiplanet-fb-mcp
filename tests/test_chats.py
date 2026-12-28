@@ -654,6 +654,13 @@ def test_manda_fotos_y_pdf_con_una_direccion_que_vence(chats, sale):
     assert web_.get(camino).status_code == 404
     with pytest.raises(Conflicto):
         asyncio.run(sale.contestar(1, "x", CLAVE + "c", b"MZ no es una foto", "virus.exe"))
+    with pytest.raises(Conflicto):
+        asyncio.run(sale.contestar(1, "x", CLAVE + "d", b"PK un zip cualquiera", "cosas.zip"))
+    DeMentira.respuesta = (200, {"id": "msg_10", "wamid": "wamid.10", "status": "sent"})
+    asyncio.run(sale.contestar(1, "", CLAVE + "e", documentos.a_word("Hola"), "carta.docx"))
+    word = DeMentira.mandados[-1][0]["document"]
+    r = web_.get(word["link"].removeprefix("https://ejemplo.test"))
+    assert word["filename"] == "carta.docx" and r.status_code == 200 and "wordprocessingml" in r.headers["content-type"]
 
 
 def test_la_caja_y_la_pagina_al_dia(web, vivos):

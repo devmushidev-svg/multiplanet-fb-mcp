@@ -186,7 +186,7 @@ class VistasChats:
     def _contestar(self, sesion, c: dict) -> Html:
         """La caja para contestar ahí mismo. WhatsApp la permite hasta 24 horas después del último mensaje del cliente."""
         if self.c.hasta_cuando(c):
-            return h("form", csrf(sesion), h("label", icono("mas"), h("span", "Mandar una foto o un PDF", class_="oculto"), h("input", type="file", name="archivo", accept="image/*,application/pdf"), class_="adjuntar"),
+            return h("form", csrf(sesion), h("label", icono("mas"), h("span", "Mandar una foto o un documento", class_="oculto"), h("input", type="file", name="archivo", accept="image/*,.pdf,.docx,.xlsx,.pptx"), class_="adjuntar"),
                      h("div", h("p", h("span"), h("button", "Quitar", type="button", class_="enlace"), class_="adjunto", hidden=True),
                        h("textarea", name="texto", rows=1, maxlength=4096, placeholder="Escribí tu respuesta", aria_label="Tu respuesta"), class_="escribir"),
                      h("button", icono("publicar"), h("span", "Enviar"), class_="principal"), h("p", class_="malo", role="alert"), id="contestar", data_wa=c["telefono"] and f"https://wa.me/{c['telefono']}" or None, data_ruta=f"/panel/chats/{c['id']}")

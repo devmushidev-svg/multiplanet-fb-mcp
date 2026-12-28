@@ -119,7 +119,7 @@ reciben las que más y menos gente vio.
 
 Solo los ve quien es dueño del panel. Se conectan en **Chats → Conexión** con una llave de [WAIA Connect](https://waiaconnect.com),
 que usa la función oficial de WhatsApp Business para tener la app y una conexión a la vez (*Coexistence*). Se contesta desde
-el mismo chat, con texto, fotos o PDF, hasta 24 horas después del último mensaje del cliente. **Solo sale lo que una persona escribe y manda**: ni los
+el mismo chat, con texto, fotos o documentos, hasta 24 horas después del último mensaje del cliente. **Solo sale lo que una persona escribe y manda**: ni los
 agentes ni la IA tienen cómo hacerlo. Si no sale, el chat lo dice y el cliente sigue como pendiente. El envío está probado con un WAIA de mentira.
 
 | Pantalla | Qué muestra |

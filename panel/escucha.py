@@ -82,8 +82,9 @@ class Escucha:
             raise Conflicto("Ese mensaje es muy largo.")
         if not w or not self.c.hasta_cuando(c):
             raise Conflicto("Pasaron más de 24 horas desde que escribió. Contestale desde WhatsApp.")
-        es_pdf, sha = archivo.startswith(b"%PDF-"), None
-        if archivo and not es_pdf:
+        fin, sha = nombre.lower().rpartition(".")[2], None
+        papel = "pdf" if archivo.startswith(b"%PDF-") else fin if archivo.startswith(b"PK") and fin in ("docx", "xlsx", "pptx") else ""
+        if archivo and not papel:
             sha = (await asyncio.to_thread(escribir_foto, archivo, self.c.fotos, LADO_FOTO))[0]
         if archivo and not (self.paso and self.paso.enlace.startswith("https://")):
             raise Conflicto("Los archivos solo se pueden mandar desde el panel de verdad.")
@@ -91,10 +92,10 @@ class Escucha:
         if salida["estado"] in ("enviado", "entregado", "leido"):
             return
         if archivo:
-            datos = archivo if es_pdf else await asyncio.to_thread(self.c.ruta_foto(sha).read_bytes)
-            nombre = (re.sub(r"[^\w. ()-]", "", nombre).strip() or "documento.pdf")[-100:]
-            medio = {"link": await asyncio.to_thread(self.paso.poner, datos, "pdf" if es_pdf else "jpg")} | ({"caption": texto} if texto else {}) | ({"filename": nombre} if es_pdf else {})
-            tipo = "document" if es_pdf else "image"
+            datos = archivo if papel else await asyncio.to_thread(self.c.ruta_foto(sha).read_bytes)
+            nombre = (re.sub(r"[^\w. ()-]", "", nombre).strip() or f"documento.{papel}")[-100:]
+            medio = {"link": await asyncio.to_thread(self.paso.poner, datos, papel or "jpg")} | ({"caption": texto} if texto else {}) | ({"filename": nombre} if papel else {})
+            tipo = "document" if papel else "image"
             cuerpo = {"type": tipo, tipo: medio}
         else:
             tipo, cuerpo = "text", {"type": "text", "text": {"body": texto}}
@@ -103,7 +104,7 @@ class Escucha:
         except Falla as e:
             await asyncio.to_thread(self.c.no_salio, salida, str(e) if e.codigo else "Fijate en WhatsApp antes de repetirlo.", bool(e.codigo))
             raise
-        await asyncio.to_thread(self.c.salio, salida, r["id"], r["wamid"], tipo, sha, archivo if es_pdf else None, nombre if es_pdf else "")
+        await asyncio.to_thread(self.c.salio, salida, r["id"], r["wamid"], tipo, sha, archivo if papel else None, nombre if papel else "")
 
     # -- recibir ---------------------------------------------------------------------------
 

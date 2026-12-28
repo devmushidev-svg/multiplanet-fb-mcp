@@ -13,7 +13,9 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, PlainTextResponse, Response
 
 CAMINO, DURA, MAX = "/whatsapp/paso/{nombre}", 15 * 60, 40
-TIPOS = {"jpg": "image/jpeg", "png": "image/png", "pdf": "application/pdf"}
+_OFFICE = "application/vnd.openxmlformats-officedocument."
+TIPOS = {"jpg": "image/jpeg", "pdf": "application/pdf", "docx": _OFFICE + "wordprocessingml.document", "xlsx": _OFFICE + "spreadsheetml.sheet",
+         "pptx": _OFFICE + "presentationml.presentation"}
 
 
 class Paso:
@@ -27,7 +29,7 @@ class Paso:
                 p.unlink(missing_ok=True)
 
     def poner(self, datos: bytes, tipo: str) -> str:
-        """Guarda el archivo y devuelve su dirección. `tipo`: jpg, png o pdf."""
+        """Guarda el archivo y devuelve su dirección. `tipo`: uno de TIPOS."""
         if tipo not in TIPOS:
             raise ValueError(tipo)
         self.limpiar()
@@ -40,6 +42,6 @@ class Paso:
     async def dar(self, request: Request) -> Response:
         nombre = request.path_params["nombre"]
         archivo = self.carpeta / nombre
-        if not re.fullmatch(r"[\w-]{43}\.(?:jpg|png|pdf)", nombre) or not archivo.is_file() or archivo.stat().st_mtime < time.time() - DURA:
+        if not re.fullmatch(r"[\w-]{43}\.(?:" + "|".join(TIPOS) + ")", nombre) or not archivo.is_file() or archivo.stat().st_mtime < time.time() - DURA:
             return PlainTextResponse("Ya no está.", 404)
-        return FileResponse(archivo, media_type=TIPOS[nombre[-3:]], headers={"X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex", "Cache-Control": "no-store"})
+        return FileResponse(archivo, media_type=TIPOS[nombre.rpartition(".")[2]], headers={"X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex", "Cache-Control": "no-store"})
