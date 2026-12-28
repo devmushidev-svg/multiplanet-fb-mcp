@@ -439,8 +439,24 @@ class Chats(Base):
         with self._conexion() as cx:
             f = cx.execute("SELECT original, nombre_archivo FROM mensajes WHERE id=? AND borrado=0", (mensaje,)).fetchone()
         if not f or not f["original"] or not (ruta := self.papeles / f["original"]).is_file():
-            raise NoExiste("Ese documento ya no está aquí. Abrilo en WhatsApp.")
+            raise NoExiste("Ese documento ya no está. Pedile al cliente que lo mande otra vez.")
         return ruta, f["nombre_archivo"] or "documento"
+
+    def papel_pendiente(self, mensaje: int) -> str:
+        """Con qué pedirle otra vez a WhatsApp un documento que aquí ya no está. Vacío si no se puede."""
+        with self._conexion() as cx:
+            f = cx.execute("SELECT archivo_id FROM mensajes WHERE id=? AND borrado=0 AND archivo_id IS NOT NULL", (mensaje,)).fetchone()
+        return f["archivo_id"] if f else ""
+
+    def papel_perdido(self, mensaje: int) -> None:
+        with self.tx() as cx:
+            cx.execute("UPDATE mensajes SET archivo_id=NULL WHERE id=?", (mensaje,))
+
+    def nombres(self, mensajes: list[int]) -> list[tuple[int, str]]:
+        """(id, nombre) de esos documentos, en el orden en que llegaron."""
+        with self._conexion() as cx:
+            return [(f["id"], f["nombre_archivo"] or "Documento") for f in cx.execute(
+                f"SELECT id, nombre_archivo FROM mensajes WHERE borrado=0 AND tipo='document' AND id IN ({','.join('?' * len(mensajes))}) ORDER BY cuando, id", mensajes)]
 
     # -- qué hay que hacer ------------------------------------------------------------------
 
@@ -542,18 +558,23 @@ class Chats(Base):
         return d
 
     _ULTIMO = ("SELECT c.*, l.telefono AS linea_telefono, l.nombre AS linea_nombre, m.id AS ultimo_id, m.mio, m.tipo, m.texto, m.cuando, "
-               "m.borrado, m.foto FROM chats c JOIN lineas l ON l.id=c.linea JOIN mensajes m ON m.id=(SELECT id FROM mensajes "
+               "m.borrado, m.foto, (SELECT count(*) FROM mensajes x WHERE x.chat_id=c.id AND x.mio=0 AND x.borrado=0 AND x.id>c.resuelto_hasta AND x.cuando>? AND "
+               "x.cuando>coalesce((SELECT max(y.cuando) FROM mensajes y WHERE y.chat_id=c.id AND y.mio=1), '')) AS nuevos FROM chats c JOIN lineas l ON l.id=c.linea JOIN mensajes m ON m.id=(SELECT id FROM mensajes "
                "WHERE chat_id=c.id ORDER BY cuando DESC, id DESC LIMIT 1)")
 
     def sin_responder(self) -> list[dict]:
         """La última palabra la tuvo el cliente y no fue un «gracias». Primero el que más espera."""
         with self._conexion() as cx:
             filas = cx.execute(f"{self._ULTIMO} WHERE m.mio=0 AND m.borrado=0 AND m.id>c.resuelto_hasta AND m.cuando>=? ORDER BY m.cuando",
-                               (iso(self.reloj() - PENDIENTE),)).fetchall()
+                               (iso(self.reloj() - PENDIENTE),) * 2).fetchall()
         return [self._presentar(f) for f in filas if not (f["tipo"] == "text" and es_despedida(f["texto"])) and f["tipo"] != "sticker"]
 
-    def recientes(self, buscar: str = "", limite: int = 40) -> list[dict]:
-        donde, datos = "", []
+    # completo: una persona lo marcó y desde entonces el cliente no ha escrito nada
+    _COMPLETO = "(c.resuelto_hasta>0 AND NOT EXISTS (SELECT 1 FROM mensajes z WHERE z.chat_id=c.id AND z.mio=0 AND z.id>c.resuelto_hasta))"
+
+    def recientes(self, buscar: str = "", limite: int = 60, completos: bool = False) -> list[dict]:
+        """Lo último primero, como en WhatsApp. Al buscar salen todos; si no, solo los abiertos o solo los completos."""
+        donde, datos = f" WHERE {'' if completos else 'NOT '}{self._COMPLETO}", []
         if buscar:
             p = "%" + re.sub(r"([%_\\])", r"\\\1", buscar) + "%"
             numeros = re.sub(r"\D", "", buscar)
@@ -561,7 +582,7 @@ class Chats(Base):
                      "ESCAPE '\\')" + (" OR c.telefono LIKE ?" if numeros else ""))
             datos = [p, p] + ([f"%{numeros}%"] if numeros else [])
         with self._conexion() as cx:
-            return [self._presentar(f) for f in cx.execute(f"{self._ULTIMO}{donde} ORDER BY m.cuando DESC LIMIT ?", (*datos, limite))]
+            return [self._presentar(f) for f in cx.execute(f"{self._ULTIMO}{donde} ORDER BY m.cuando DESC LIMIT ?", (iso(self.reloj() - PENDIENTE), *datos, limite))]
 
     def chat(self, id: int) -> dict:
         with self._conexion() as cx:
@@ -570,6 +591,7 @@ class Chats(Base):
             if not f:
                 raise NoExiste("Ese chat no existe.")
             d = self._presentar(f)
+            d["completo"] = bool(cx.execute(f"SELECT {self._COMPLETO} FROM chats c WHERE c.id=?", (id,)).fetchone()[0])
             d["mensajes"] = [dict(m) for m in cx.execute(
                 "SELECT * FROM (SELECT * FROM mensajes WHERE chat_id=? ORDER BY cuando DESC, id DESC LIMIT 200) ORDER BY cuando, id", (id,))]
             salidas = [dict(x) for x in cx.execute("SELECT * FROM salidas WHERE chat_id=? AND creado>? ORDER BY id", (id, iso(self.reloj() - timedelta(days=2))))]
@@ -579,10 +601,11 @@ class Chats(Base):
                 f"{self._PROPUESTAS} WHERE p.chat_id=? AND p.estado='nueva' ORDER BY p.id", (id,))]
         return d
 
-    def ya_esta(self, id: int) -> None:
+    def completar(self, id: int, si: bool = True) -> None:
+        """Lo quita de la lista hasta que el cliente vuelva a escribir."""
         with self.tx() as cx:
-            if not cx.execute("UPDATE chats SET resuelto_hasta=(SELECT coalesce(max(id), 0) FROM mensajes WHERE chat_id=chats.id) "
-                              "WHERE id=?", (id,)).rowcount:
+            if not cx.execute("UPDATE chats SET resuelto_hasta=CASE WHEN ? THEN (SELECT coalesce(max(id), 0) FROM mensajes WHERE chat_id=chats.id) ELSE 0 END "
+                              "WHERE id=?", (si, id)).rowcount:
                 raise NoExiste("Ese chat no existe.")
 
     def numeros(self) -> dict:

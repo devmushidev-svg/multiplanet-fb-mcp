@@ -41,3 +41,13 @@ if (rollo && chat) {
     rapidas.addEventListener("click", (e) => { const b = e.target.closest("[data-pone]"); if (!b) return; caja.value = b.dataset.pone; llave = nueva(); crecer(); caja.focus(); caja.setSelectionRange(caja.value.length, caja.value.length); });
   }
 }
+
+// La lista de la izquierda también se pone al día sola.
+const buzon = document.querySelector(".buzon[data-ver]");
+if (buzon) {
+  let h = ""; const alDia = async () => {
+    if (document.hidden) return;
+    try { const r = await fetch(`/panel/chats/lista?ver=${buzon.dataset.ver}&elegido=${buzon.dataset.elegido || ""}&h=${h}`); if (!r.ok || r.redirected) return; const d = await r.json(), primera = !h; h = d.huella; if (!d.html || primera) return; const x = document.createElement("template"); x.innerHTML = d.html; buzon.querySelector(".filas-chat").replaceWith(x.content); } catch { /* en la próxima */ }
+  };
+  alDia(); setInterval(alDia, 8000);
+}

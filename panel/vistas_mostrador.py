@@ -84,7 +84,7 @@ class VistasMostrador:
         """Para el cliente que está enfrente: la foto, lo que dice y las mismas tres opciones que en un chat."""
         return self.m.pagina(
             "trabajo", "Trabajo nuevo", h("noscript", h("p", "Esta pantalla necesita JavaScript.")), h(
-                "div", h("div", h("label", icono("mas"), h("span", "Agregar fotos"), h("input", type="file", id="archivos", accept="image/*", multiple=True), class_="soltar chica"),
+                "div", h("div", h("label", icono("mas"), h("span", "Agregar fotos o PDF"), h("input", type="file", id="archivos", accept="image/*,.pdf", multiple=True), class_="soltar chica"),
                          h("div", id="mias", class_="minis"),
                          h("label", "¿Qué quiere?", h("textarea", id="dice", rows=4, maxlength=3000, placeholder="6 fotos de 9 cm de alto, pasa a las 4")), class_="controles"),
                 vistas_trabajo.panel(sesion, leer="/panel/ia/hacer" if con_ia else ""), class_="armar de-frente"),
@@ -103,7 +103,7 @@ class VistasMostrador:
             "hoja", "Imprimir fotos", h("noscript", h("p", "Esta pantalla necesita JavaScript.")), h(
                 "form",
                 h("div",
-                  h("div", h("div", id="fotos", class_="minis"), h("label", icono("mas"), h("span", "Agregar fotos"), h("input", type="file", id="archivos", accept="image/*", multiple=True), class_="soltar chica"),
+                  h("div", h("div", id="fotos", class_="minis"), h("label", icono("mas"), h("span", "Agregar fotos o PDF"), h("input", type="file", id="archivos", accept="image/*,.pdf", multiple=True), class_="soltar chica"),
                     class_="las-fotos"),
                   h("fieldset", h("legend", "Tamaño"), elegir("modo", (("varias", "Por hoja"), ("medida", "En cm"), ("poster", "Póster")), "varias"),
                     h("div", numero("por", "Fotos en cada hoja", min=1, max=100), class_="m-varias"),

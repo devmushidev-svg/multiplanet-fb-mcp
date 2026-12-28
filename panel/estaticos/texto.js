@@ -1,5 +1,5 @@
 // Documento: la foto a un lado y la hoja ya armada al otro. Se corrige ahí mismo o se le pide el cambio con palabras; lo que se imprime es lo que quedó.
-const f = document.getElementById("texto"), $ = (id) => document.getElementById(id), papel = $("papel"), campos = f.elements, { PAPEL, ocupar, traer } = await import(f.dataset.hoja);
+const f = document.getElementById("texto"), $ = (id) => document.getElementById(id), papel = $("papel"), campos = f.elements, { PAPEL, impreso, ocupar, traer } = await import(f.dataset.hoja);
 const decir = (t) => { $("problema").textContent = t || ""; }, el = (e, clase = "") => Object.assign(document.createElement(e), { className: clase });
 const BASICO = JSON.parse(f.dataset.basico); let como = { ...BASICO };
 
@@ -111,7 +111,7 @@ $("imprimir").addEventListener("click", () => {
   if (!lleno()) return decir("Todavía no hay nada escrito.");
   const x = el("div", "para-imprimir texto-impreso"), [w, h] = medida(), regla = new CSSStyleSheet(); regla.replaceSync(`@page { size: ${w}cm ${h}cm; margin: ${como.margen}cm }`); document.adoptedStyleSheets = [regla];
   vestir(x); x.append(...[...papel.childNodes].map((n) => n.cloneNode(true)));
-  document.body.append(x); document.documentElement.classList.add("imprimiendo"); print(); document.documentElement.classList.remove("imprimiendo"); x.remove(); document.adoptedStyleSheets = [];
+  document.body.append(x); document.documentElement.classList.add("imprimiendo"); print(); impreso(); document.documentElement.classList.remove("imprimiendo"); x.remove(); document.adoptedStyleSheets = [];
 });
 
 if (campos.texto.value.trim()) { poner(campos.texto.value, BASICO, false); ojo(); }

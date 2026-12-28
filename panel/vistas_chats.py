@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import re
+
 from datetime import timedelta
 
 from . import vistas_trabajo
+from .archivos import url
 from .chats import AREAS, CLASES, NOMBRE_TIPO, TEMAS, Chats
 from .datos import desde_iso, hora_12
 from .ia import saludar
@@ -44,13 +47,17 @@ class VistasChats:
         texto = " ".join(c["texto"].split())
         return ("Vos: " if c["mio"] else "") + (texto if c["tipo"] == "text" else ": ".join(filter(None, (NOMBRE_TIPO.get(c["tipo"], "Mensaje"), texto))))
 
-    def fila(self, c: dict, esperando: bool = False, elegido: int | None = None) -> Html:
-        minutos = (self.c.reloj() - desde_iso(c["cuando"])).total_seconds() / 60
-        linea = self._linea(c)
-        return h("a", h("b", c["titulo"]), h("time", _espera(minutos) if esperando else self._cuando(c["cuando"])),
-                 h("p", self._vista_previa(c)), linea and h("small", linea),
-                 href=f"/panel/chats/{c['id']}", class_="fila-chat" + (" espera-respuesta" if esperando else ""),
-                 aria_current="true" if c["id"] == elegido else None)
+    @staticmethod
+    def _cara(c: dict) -> Html:
+        """El círculo del chat. WhatsApp no entrega la foto de perfil: van las iniciales, siempre del mismo color."""
+        letras = "".join(x[0] for x in re.findall(r"[^\W\d_]+", c["nombre"])[:2]).upper()
+        return h("span", letras or icono("persona"), class_=f"cara t{c['id'] % 8}", aria_hidden="true")
+
+    def fila(self, c: dict, elegido: int | None = None) -> Html:
+        linea, nuevos = self._linea(c), c["nuevos"]
+        return h("a", self._cara(c), h("b", c["titulo"]), h("time", self._cuando(c["cuando"])), h("p", self._vista_previa(c)),
+                 nuevos > 0 and h("span", str(min(nuevos, 99)), class_="nuevos", title="Sin contestar"), linea and h("small", linea),
+                 href=f"/panel/chats/{c['id']}", class_="fila-chat" + (" con-nuevos" if nuevos else ""), aria_current="true" if c["id"] == elegido else None)
 
     def _cuando(self, momento: str) -> str:
         d = desde_iso(momento).astimezone(self.c.tz)
@@ -79,44 +86,44 @@ class VistasChats:
         """El aviso para la pantalla de inicio."""
         filas = self.c.sin_responder()
         return h("section", h("h2", h("a", "Esperan respuesta", href="/panel/chats"), h("small", len(filas))),
-                 h("div", (self.fila(c, True) for c in filas[:limite]), class_="filas-chat")) if filas else None
+                 h("div", (self.fila(c) for c in filas[:limite]), class_="filas-chat")) if filas else None
 
     # -- la lista y las tres columnas ------------------------------------------------------
 
-    def _buzon(self, sesion, q: str = "", elegido: int | None = None) -> Html:
-        """La columna de la izquierda: primero quien espera."""
-        recientes, faltan = self.c.recientes(q), self.c.sin_responder()
-        ids, pedidos = {c["id"] for c in faltan}, self.c.propuestas()
-        otros = [c for c in recientes if c["id"] not in ids]
-        titulo = "Chats" if q or not faltan else f"{len(faltan)} {'espera' if len(faltan) == 1 else 'esperan'} respuesta"
-        return h("div", h("h1", titulo), self.m.partes("chats", sesion),
+    def filas(self, ver: str = "", elegido: int | None = None, q: str = "") -> Html:
+        cuales = self.c.recientes(q) if q else self.c.sin_responder()[::-1] if ver == "sin" else self.c.recientes(completos=ver == "completos")
+        nada = {"sin": "Nadie espera respuesta.", "completos": "Todavía no hay chats completados."}.get(ver, "No hay chats abiertos.")
+        return h("div", (self.fila(c, elegido) for c in cuales) if cuales else h("p", f"Nada con «{q}»." if q else nada, class_="tenue"), class_="filas-chat")
+
+    def _buzon(self, sesion, q: str = "", elegido: int | None = None, ver: str = "") -> Html:
+        """La lista de la izquierda, como en WhatsApp: lo último primero y cuántos mensajes hay sin contestar."""
+        faltan = len(self.c.sin_responder())
+        return h("div", h("h1", "Chats"), self.m.partes("chats", sesion),
                  h("form", h("input", type="search", name="q", value=q, placeholder="Nombre, teléfono o texto", aria_label="Buscar en los chats"),
                    h("button", icono("buscar"), aria_label="Buscar"), method="get", action="/panel/chats", class_="buscador", role="search"),
-                 q and h("p", f"{len(recientes)} con «{q}». ", h("a", "Ver todos", href="/panel/chats"), class_="tenue") or
-                 h("div", (self.fila(c, True, elegido) for c in faltan), class_="filas-chat"),
-                 pedidos and not q and h("section", h("h2", "Pedidos que encontré", h("small", len(pedidos))), h("div", (
-                     h("a", h("b", TIPOS[p["tipo"]][0]), h("p", p["detalle"]), h("small", p["titulo"]), href=f"/panel/chats/{p['chat_id']}",
-                       class_="fila-chat") for p in pedidos), class_="filas-chat")),
-                 h("section", not q and (faltan or pedidos) and h("h2", "Los demás"),
-                   h("div", (self.fila(c, False, elegido) for c in (recientes if q else otros)), class_="filas-chat")),
-                 class_="buzon")
+                 h("p", f"Con «{q}». ", h("a", "Ver todos", href="/panel/chats"), class_="tenue") if q else
+                 h("nav", (h("a", n, k == "sin" and faltan > 0 and h("b", faltan), href="/panel/chats" + (f"?ver={k}" if k else ""), aria_current="true" if k == ver else None)
+                           for k, n in (("", "Todos"), ("sin", "Sin contestar"), ("completos", "Completados"))), class_="cuales", aria_label="Qué chats ver"),
+                 self.filas(ver, elegido, q), class_="buzon", data_ver=None if q else ver, data_elegido=elegido)
 
-    def lista(self, sesion, q: str = "", aviso=None) -> Html:
+    def lista(self, sesion, q: str = "", aviso=None, ver: str = "") -> Html:
+        ver = ver if ver in ("sin", "completos") else ""
         recientes, conectado = self.c.recientes(), self.c.conectado()
         aviso = aviso or self._problema(sesion)
-        if not recientes:
+        if not recientes and not self.c.recientes(completos=True):
             return self.m.pagina(
                 "chats", "Chats", vacio(
                     "Conectado. Todavía no llega ningún mensaje." if conectado else "Todavía no hay ninguna línea conectada.",
                     h("p", "Los chats viejos pueden tardar unas horas en llegar." if conectado else
-                      "Al conectarla, aquí vas a ver quién espera respuesta, los pedidos que aparecen en los chats y qué podrían mejorar."),
+                      "Al conectarla, aquí vas a ver quién espera respuesta, lo que pide cada cliente y sus fotos."),
                     sesion["dueno"] and h("a", "Ver la conexión" if conectado else "Conectar WhatsApp", href="/panel/chats/conexion", class_="boton principal"),
                     dibujo="chats"), sesion=sesion, aviso=aviso)
-        primero = None if q else self.c.chat((self.c.sin_responder() or recientes)[0]["id"])
+        primeros = None if q or ver == "completos" else self.c.sin_responder() or recientes
+        primero = self.c.chat(primeros[0]["id"]) if primeros else None
         return self.m.pagina(  # en la compu se ve de una vez el que más espera; en el celular, solo la lista
-            "chats", "Chats", self._buzon(sesion, q, primero and primero["id"]),
-            self._conversacion(sesion, primero) if primero else h("div", vacio("Elegí un chat de la lista.", dibujo="chats"), class_="conversa"),
-            primero and self._al_lado(sesion, primero), sesion=sesion, aviso=aviso, clase="mesa", entera=True, guiones=("trabajo.js", "conversa.js"))
+            "chats", "Chats", self._buzon(sesion, q, primero and primero["id"], ver),
+            self._conversacion(sesion, primero) if primero else h("div", vacio("Elegí un chat de la lista." if recientes or q or ver else "Todo al día.", dibujo="chats"), class_="conversa"),
+            primero and self._al_lado(sesion, primero), sesion=sesion, aviso=aviso, clase="mesa", entera=True, guiones=("trabajo.js", "conversa.js", "papeles.js"))
 
     def _problema(self, sesion):
         ver = sesion["dueno"] and h("p", h("a", "Ver la conexión", href="/panel/chats/conexion"))
@@ -135,14 +142,10 @@ class VistasChats:
         else:
             foto = m["foto"] and self._foto(m)
             que = NOMBRE_TIPO.get(m["tipo"], "Mensaje")
-            if m["tipo"] == "document":
-                que += f" de {m['paginas']} {'página' if m['paginas'] == 1 else 'páginas'}" if m["paginas"] else {
-                    "pendiente": ", bajando", "perdida": " que no se pudo leer"}.get(m["archivo"], "")
             if m["tipo"] == "image" and not foto:
                 que = {"pendiente": "Foto, bajando…", "borrada": "Foto (se borró a los 90 días)"}.get(m["archivo"], "Foto que no se pudo bajar")
             dentro = [m["anuncio"] and h("p", f"Vino por el anuncio «{m['anuncio']}»", class_="aparte"), foto,
-                      (m["tipo"] == "document" or m["tipo"] != "text" and not foto) and h("p", que, m["nombre_archivo"] and f": {m['nombre_archivo']}", class_="aparte"),
-                      m["contenido"] and h("details", h("summary", "Lo que dice"), h("p", m["contenido"][:3000]), class_="dice"),
+                      self._hoja(m) if m["tipo"] == "document" and not foto else m["tipo"] != "text" and not foto and h("p", que, class_="aparte"),
                       m["texto"] and h("p", m["texto"])]
         return h("li", dentro, h("small", hora, bool(m["editado"] and not m["borrado"]) and " · editado", avance and " · " + {"leido": "leído"}.get(avance, avance)), class_="mio" if m["mio"] else "suyo")
 
@@ -203,21 +206,45 @@ class VistasChats:
                 c["telefono"] and h("a", "Abrir en WhatsApp", href=f"https://wa.me/{c['telefono']}", target="_blank", rel="noopener noreferrer", class_="boton principal")]
 
     def _conversacion(self, sesion, c: dict) -> Html:
-        espera = any(x["id"] == c["id"] for x in self.c.sin_responder())
         datos = " · ".join(filter(None, (mostrar_telefono(c["telefono"]) if c["nombre"] else "", self._linea(c))))
         return h("div",
-                 h("header", h("a", icono("atras"), "Chats", href="/panel/chats", class_="volver"), h("h2", c["titulo"]), datos and h("p", datos)),
+                 h("header", h("a", icono("atras"), "Chats", href="/panel/chats", class_="volver"), self._cara(c), h("div", h("h2", c["titulo"]), datos and h("p", datos)),
+                   h("form", csrf(sesion), oculto(que="abrir" if c["completo"] else "completar"),
+                     h("button", not c["completo"] and icono("palomita"), "Volver a abrir" if c["completo"] else "Marcar chat como completo"), method="post",
+                     action=f"/panel/chats/{c['id']}", data_una_vez=True, id="abrir" if c["completo"] else "completar")),
                  h("div", self.burbujas(c), class_="rollo", tabindex="0", role="region", aria_label="Mensajes"),
-                 h("footer", self._contestar(sesion, c),
-                   h("a", "Lo que pidió", href="#trabajo", class_="boton solo-celular"),
-                   espera and h("form", csrf(sesion), oculto(que="ya"), h("button", "No hace falta contestar", class_="enlace"), method="post",
-                                action=f"/panel/chats/{c['id']}", data_una_vez=True)), class_="conversa")
+                 h("footer", self._contestar(sesion, c), h("a", "Lo que pidió", href="#trabajo", class_="boton solo-celular")), class_="conversa")
 
-    def _papel(self, m: dict) -> Html:
-        detalles = " · ".join(filter(None, (m["paginas"] and f"{m['paginas']} {'página' if m['paginas'] == 1 else 'páginas'}", self._cuando(m["cuando"]))))
-        return h("li", icono("documento"), h("span", m["nombre_archivo"] or "Documento", h("small", detalles), h(
-            "span", h("a", "Abrir e imprimir", href=f"/panel/chats/documento/{m['id']}", target="_blank", data_pdf=(m["nombre_archivo"] or "").lower().endswith(".pdf") or None) if m["original"] else h("small", "Para imprimirlo, abrilo en WhatsApp."),
-            m["contenido"] and h("a", "Editar el texto", href=f"/panel/texto?mensaje={m['id']}"), class_="enlaces")))
+    @staticmethod
+    def es_pdf(m: dict) -> bool:
+        return m["nombre_archivo"].lower().endswith(".pdf") and bool(m["original"] or m["archivo_id"])
+
+    def _hoja(self, m: dict) -> Html:
+        """El documento como se ve, no solo el nombre. Al tocarlo se abre a la par: el PDF con todas sus páginas; lo demás, su texto en una hoja."""
+        nombre, clase = m["nombre_archivo"] or "Documento", m["nombre_archivo"].rpartition(".")[2].upper()[:5]
+        esta, datos = m["original"] or m["archivo_id"], " · ".join(filter(None, (m["paginas"] and f"{m['paginas']} {'página' if m['paginas'] == 1 else 'páginas'}", clase)))
+        if self.es_pdf(m):
+            va, dentro = {"href": f"/panel/documento?doc={m['id']}", "data_ver": "pdf"}, h("span", class_="hoja-doc", data_mini=m["id"])
+        else:
+            va = {"href": f"/panel/texto?mensaje={m['id']}", "data_ver": "texto"} if m["contenido"] else {"href": f"/panel/chats/documento/{m['id']}"} if esta else {}
+            dentro = h("span", m["contenido"][:900], class_="hoja-doc escrita") if m["contenido"] else h("span", icono("documento"), class_="hoja-doc vacia")
+        return h("div", h("a" if va else "div", dentro, h("b", nombre), h("small", datos if esta or m["contenido"] else "Ya no está. Pedile que lo mande otra vez."), **va, class_="doc"),
+                 esta and not self.es_pdf(m) and m["contenido"] and h("a", "Bajar el original", href=f"/panel/chats/documento/{m['id']}", class_="enlace"), class_="de-doc")
+
+    def visor(self, sesion, docs: list[tuple[int, str]], al_lado: bool = False) -> Html:
+        """Las páginas de uno o varios PDF, para verlas e imprimirlas. Todo pasa en el navegador (visor.js)."""
+        def elegir(nombre, opciones, elegida):
+            return h("div", (h("label", h("input", type="radio", name=nombre, value=v, checked=v == elegida), h("span", n)) for v, n in opciones), class_="junto")
+        return self.m.pagina(
+            "visor", "Documentos", h("noscript", h("p", "Esta pantalla necesita JavaScript.")), h(
+                "form", (h("i", hidden=True, data_doc=id, data_nombre=n) for id, n in docs),
+                h("div", elegir("papel", (("carta", "Carta"), ("a4", "A4"), ("oficio", "Oficio"), ("legal", "Legal"), ("tabloide", "Tabloide")), "carta"),
+                  elegir("por", (("1", "1 por hoja"), ("2", "2"), ("4", "4")), "1"), h("label", h("input", type="checkbox", name="gris"), "Blanco y negro", class_="opcion"),
+                  h("button", icono("impresion"), h("span", "Imprimir"), type="button", id="imprimir", class_="principal", disabled=True), class_="mando"),
+                h("p", h("b", id="resumen", role="status"), h("small", "Quitale la marca a la página que no va."), class_="bajo-hoja"), h("p", id="problema", class_="malo", role="alert"),
+                h("div", h("span", class_="gira"), h("b"), h("small"), id="ocupado", class_="ocupado", role="status", hidden=True), h("div", id="documentos"),
+                id="visor", data_hoja=url("hoja.js"), data_pdfjs=url("pdf.js"), data_obrero=url("pdf-obrero.js")),
+            sesion=sesion, clase="de-hoja", guiones=("visor.js",), al_lado=al_lado)
 
     def _al_lado(self, sesion, c: dict) -> Html:
         """La columna de la derecha: lo que pidió, con sus fotos ya sacadas del chat, y qué se puede hacer con eso."""
@@ -230,16 +257,16 @@ class VistasChats:
         return h("aside",
                  vistas_trabajo.panel(
                      sesion, t["fotos"] and h("div", (self._foto(por_foto[s], True) for s in t["fotos"]), class_="muestras"),
-                     t["papeles"] and h("ul", map(self._papel, t["papeles"]), class_="papeles"), dicho=t["dicho"], lee=self.c.leido(c["id"], t["lineas"]),
-                     leer=f"/panel/chats/{c['id']}/leer" if reciente and self.lee_ia() else "", telefono=c["telefono"], cliente=c["nombre"], chat=c["id"]),
+                     t["papeles"] and h("div", map(self._hoja, t["papeles"]), class_="papeles"), dicho=t["dicho"], lee=self.c.leido(c["id"], t["lineas"]),
+                     leer=f"/panel/chats/{c['id']}/leer" if reciente and self.lee_ia() else "", telefono=c["telefono"], cliente=c["nombre"], chat=c["id"], docs=[m["id"] for m in t["papeles"] if self.es_pdf(m)]),
                  c["propuestas"] and not self.lee_ia() and h("section", h("h2", "Pedido que encontró el agente"),
                                        h("div", (self.propuesta(sesion, p, True) for p in c["propuestas"]), class_="propuestas")),
                  (otras or viejos) and h("details", h("summary", "Lo demás que ha mandado"), otras and h("div", map(self._foto, otras), class_="muestras"),
-                                         viejos and h("ul", map(self._papel, viejos), class_="papeles"), class_="mas"), class_="ficha-chat")
+                                         viejos and h("div", map(self._hoja, viejos), class_="papeles"), class_="mas"), class_="ficha-chat")
 
     def chat(self, sesion, c: dict, aviso=None) -> Html:
         return self.m.pagina("chats", c["titulo"], self._buzon(sesion, "", c["id"]), self._conversacion(sesion, c), self._al_lado(sesion, c),
-                             sesion=sesion, aviso=aviso, clase="mesa un-chat", entera=True, guiones=("trabajo.js", "conversa.js"))
+                             sesion=sesion, aviso=aviso, clase="mesa un-chat", entera=True, guiones=("trabajo.js", "conversa.js", "papeles.js"))
 
     # -- lo aprendido ----------------------------------------------------------------------
 

@@ -22,7 +22,7 @@ from .web import AL_LADO, Sitio, ir, pagina
 
 MAX_ADJUNTO = 12 * 1024 * 1024
 AVISOS = {
-    "ya": ("bien", "Listo: ya no espera respuesta."), "descartado": ("bien", "Listo: no era un pedido."),
+    "completo": ("bien", "Chat completado. Vuelve a salir si el cliente escribe."), "abierto": ("bien", "El chat volvió a la lista."), "descartado": ("bien", "Listo: no era un pedido."),
     "guardada": ("bien", "Idea guardada."), "descartada": ("bien", "Quitada. El agente no la vuelve a proponer."),
     "confirmada": ("bien", "Anotado."), "quitada": ("bien", "Quitado. El agente no lo vuelve a anotar."),
     "propone": ("bien", "Listo: desde ahora también propone pedidos e ideas."), "aprende": ("bien", "Listo: vuelve a solo aprender."),
@@ -45,7 +45,7 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
 
     @ruta("/panel/chats", ["GET"], equipo=True)
     async def chats_lista(request, sesion):
-        return pagina(ver.lista(sesion, request.query_params.get("q", "").strip()[:80], aviso_de(request)))
+        return pagina(ver.lista(sesion, request.query_params.get("q", "").strip()[:80], aviso_de(request), str(request.query_params.get("ver", ""))))
 
     @ruta("/panel/chats/{id:int}", ["GET", "POST"], equipo=True)
     async def chat(request: Request, sesion, form=None):
@@ -55,8 +55,20 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
         if form.get("que") == "descartar":
             chats.cerrar_propuesta(numero(form, "propuesta"), "descartada")
             return ir("/panel/chats", "descartado")
-        chats.ya_esta(id)
-        return ir("/panel/chats", "ya")
+        if form.get("que") == "abrir":
+            chats.completar(id, False)
+            return ir(f"/panel/chats/{id}", "abierto")
+        chats.completar(id)
+        return ir("/panel/chats", "completo")
+
+    @ruta("/panel/chats/lista", ["GET"], equipo=True)
+    async def chats_al_dia(request, sesion):
+        """La lista de la izquierda como está ahora, si cambió. La pide conversa.js."""
+        v = request.query_params
+        elegido = int(v["elegido"]) if v.get("elegido", "").isascii() and v.get("elegido", "").isdecimal() and len(v["elegido"]) < 10 else None
+        html = str(ver.filas(v.get("ver", ""), elegido))
+        huella = hashlib.sha256(html.encode()).hexdigest()[:16]
+        return JSONResponse({"huella": huella} | ({} if v.get("h") == huella else {"html": html}))
 
     @ruta("/panel/chats/{id:int}/leer", ["POST"], equipo=True, maximo=10_000)
     async def chat_leer(request: Request, sesion, form):
@@ -92,16 +104,23 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
         if request.query_params.get("h") == huella:
             return JSONResponse({"huella": huella})
         t = chats.trabajo(c)
-        return JSONResponse({"huella": huella, "html": html, "dicho": t["dicho"], "fotos": [f"/panel/chats/foto/{s}" for s in t["fotos"]], "espera": bool(c["mensajes"]) and not c["mensajes"][-1]["mio"], "del_cliente": sum(not m["mio"] for m in c["mensajes"])})
+        return JSONResponse({"huella": huella, "html": html, "dicho": t["dicho"], "fotos": [f"/panel/chats/foto/{s}" for s in t["fotos"]], "docs": [m["id"] for m in t["papeles"] if ver.es_pdf(m)], "espera": bool(c["mensajes"]) and not c["mensajes"][-1]["mio"], "del_cliente": sum(not m["mio"] for m in c["mensajes"])})
 
     @ruta("/panel/chats/documento/{id:int}", ["GET"], equipo=True)
     async def chat_documento(request, sesion):
-        archivo, nombre = chats.papel(request.path_params["id"])
+        archivo, nombre = await escucha.papel(request.path_params["id"])
         with archivo.open("rb") as f:
             es_pdf = f.read(5) == b"%PDF-"
         # solo el PDF se abre en el navegador; lo demás se baja, para que nada de afuera corra dentro del panel
         return FileResponse(archivo, media_type="application/pdf" if es_pdf else "application/octet-stream", filename=nombre,
-                            content_disposition_type="inline" if es_pdf else "attachment", headers={"Cache-Control": "no-store"} | (AL_LADO if es_pdf else {}))
+                            content_disposition_type="inline" if es_pdf else "attachment", headers={"Cache-Control": "private, max-age=3600"} | (AL_LADO if es_pdf else {}))
+
+    @ruta("/panel/documento", ["GET"], equipo=True)
+    async def documento(request, sesion):
+        """Ver e imprimir PDF: los de un chat (?doc=…) o los que trae el navegador (#local=…)."""
+        ids = [int(x) for x in request.query_params.getlist("doc")[:12] if x.isascii() and x.isdecimal() and len(x) < 10]
+        al_lado = request.query_params.get("al-lado") == "1"
+        return pagina(ver.visor(sesion, chats.nombres(ids) if ids else [], al_lado), al_lado=al_lado)
 
     @ruta("/panel/chats/foto/{sha}", ["GET"], equipo=True)
     async def chat_foto(request, sesion):

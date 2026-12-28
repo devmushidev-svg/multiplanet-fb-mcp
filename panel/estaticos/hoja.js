@@ -141,6 +141,9 @@ export function ocupar(...dice) {
   pasos = dice.map(([s, t, mas = ""]) => setTimeout(() => { c.querySelector("b").textContent = t; c.querySelector("small").textContent = mas; }, s * 1000)); if (dice.length) { [, c.querySelector("b").textContent, c.querySelector("small").textContent = ""] = dice[0]; c.scrollIntoView?.({ block: "nearest" }); }
 }
 
+/** Le avisa al chat de a la par que ya se mandó a imprimir. */
+export const impreso = () => { if (parent !== self) parent.postMessage("impreso", location.origin); };
+
 /** Lleva fotos de esta compu de una pantalla a otra sin subirlas: quedan en el navegador hasta que la otra las toma. */
 export const dejar = async (fotos) => { const c = await caches.open("trabajo"); await Promise.all(fotos.map((f, i) => c.put(`/panel/trabajo/${i}`, new Response(f)))); return fotos.length; };
 /** Las fotos que trae la dirección después del «#»: de un chat, de un pedido o de esta compu. */
@@ -210,7 +213,7 @@ export async function imprimir(hojas) {
   caja.className = "para-imprimir"; document.adoptedStyleSheets = [regla];
   regla.replaceSync(`@page { size: ${w}cm ${h}cm; margin: 0 } @media print { .para-imprimir img { width: ${w}cm; height: ${h - .02}cm } }`);
   await Promise.all(hojas.map((x) => { const i = Object.assign(document.createElement("img"), { alt: "", src: URL.createObjectURL(x.blob) }); caja.append(i); return i.decode(); }));
-  document.body.append(caja); raiz.classList.add("imprimiendo"); print();
+  document.body.append(caja); raiz.classList.add("imprimiendo"); print(); impreso();
   raiz.classList.remove("imprimiendo"); for (const i of caja.children) URL.revokeObjectURL(i.src); caja.remove(); document.adoptedStyleSheets = [];
 }
 
@@ -319,10 +322,11 @@ if (formulario) {
     })); $("tocar").hidden = !fotos.length; mostrar();
   };
   const agregar = async (archivos) => {
+    const pdfs = archivos.filter((a) => a.type === "application/pdf"); if (pdfs.length) { location.href = `/panel/documento${location.search}#local=${await dejar(pdfs)}`; return; } // los PDF tienen su propia pantalla
     let malo = "";
     for (const a of archivos) {
       if (fotos.length >= 30) { malo = "Son 30 fotos como máximo."; break; }
-      try { const img = await createImageBitmap(a); fotos.push({ img, base: img, giro: 0, original: img, corte: [0, 0, 1, 1], copias: null }); } catch { malo = /pdf|word|officedocument/.test(a.type) ? "Aquí van fotos. Los PDF y Word se abren y se imprimen solos." : "Esa imagen no se pudo abrir. Guardala como JPG o PNG."; }
+      try { const img = await createImageBitmap(a); fotos.push({ img, base: img, giro: 0, original: img, corte: [0, 0, 1, 1], copias: null }); } catch { malo = /pdf|word|officedocument/.test(a.type) ? "Aquí van fotos y PDF. El Word abrilo y guardalo como PDF." : "Esa imagen no se pudo abrir. Guardala como JPG o PNG."; }
     }
     listar(); if (malo) $("problema").textContent = malo;
   };

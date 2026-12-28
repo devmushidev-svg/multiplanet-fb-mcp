@@ -3,7 +3,7 @@ const t = document.getElementById("trabajo");
 if (t) {
   const $ = (id) => document.getElementById(id), { dejar, entender } = await import(t.dataset.hoja);
   const casillas = () => [...document.querySelectorAll(".escoge")], puestas = () => [...new Set(casillas().filter((x) => x.checked).map((x) => x.value))];
-  const mias = [], dice = $("dice"); // en el mostrador: las fotos de esta compu y lo que dice el cliente
+  const mias = [], misPdf = [], docs = () => (t.dataset.docs || "").split(",").filter(Boolean), dice = $("dice"); // en el mostrador: las fotos de esta compu y lo que dice el cliente
   let lee = t.dataset.lee ? JSON.parse(t.dataset.lee) : null, dicho = t.dataset.dicho || "", pedido = {};
 
   /** Sin IA, o si no contesta: lo que se alcanza a saber con reglas. */
@@ -15,11 +15,11 @@ if (t) {
   const hora12 = (h) => `${(+h.slice(0, 2) + 11) % 12 + 1}:${h.slice(3)} ${+h.slice(0, 2) < 12 ? "a. m." : "p. m."}`;
 
   const mostrar = () => {
-    const r = entender(dicho), n = mias.length || puestas().length, accion = lee?.accion || reglas(), hora = r.hora || lee?.hora || "", cuando = lee?.cuando || r.cuando || "";
+    const r = entender(dicho), n = mias.length || puestas().length, papeles = misPdf.length || docs().length, accion = lee?.accion || reglas() || (papeles && !n ? "imprimir" : ""), hora = r.hora || lee?.hora || "", cuando = lee?.cuando || r.cuando || "";
     pedido = { r, accion, hora, cuando };
     const para = [{ hoy: "Hoy", manana: "Mañana", otro: lee?.dia && lee.dia.split("-").reverse().slice(0, 2).join("/") }[cuando], hora && hora12(hora)].filter(Boolean).join(", ");
     $("pidio").className = lee?.detalle || dicho ? "" : "tenue";
-    $("pidio").textContent = lee?.detalle ? (lee.detalle[0].toUpperCase() + lee.detalle.slice(1).replace(/\.$/, "")) + (para ? `. ${para}` : "").replace(/\.$/, "") + "." : dice || t.dataset.leyendo ? "" : n ? "Mandó la foto sin decir para qué." : "No ha pedido nada nuevo.";
+    $("pidio").textContent = lee?.detalle ? (lee.detalle[0].toUpperCase() + lee.detalle.slice(1).replace(/\.$/, "")) + (para ? `. ${para}` : "").replace(/\.$/, "") + "." : dice || t.dataset.leyendo ? "" : n ? "Mandó la foto sin decir para qué." : papeles ? `Mandó ${papeles === 1 ? "un documento" : `${papeles} documentos`} sin decir para qué.` : "No ha pedido nada nuevo.";
     for (const a of t.querySelectorAll("[data-ir]")) a.classList.toggle("esta", a.dataset.ir === (abierta || CUAL[accion]));
     $("t-otras").hidden = !abierta || abierta === "pdf" || con === escogidas();
     $("t-datos").hidden = accion !== "topper";
@@ -31,12 +31,15 @@ if (t) {
 
   // cada opción se abre aquí mismo, al lado, con las fotos escogidas y lo que pidió ya puestos
   const marco = $("t-marco"); let abierta = "", con = "";
-  const escogidas = () => [puestas().join(), mias.length, lee?.medidas, lee?.cuantas, lee?.por_pagina, lee?.papel, lee?.datos?.nombre, lee?.datos?.edad].join("|");
+  const escogidas = () => [puestas().join(), mias.length, misPdf.length, docs().join(), lee?.medidas, lee?.cuantas, lee?.por_pagina, lee?.papel, lee?.datos?.nombre, lee?.datos?.edad].join("|");
   const cerrar = () => { t.classList.remove("abierto"); marco.replaceChildren(); abierta = ""; mostrar(); };
   const meter = (ruta, cual) => { // un marco nuevo cada vez: así «atrás» en el navegador sigue sacando del chat y no de la herramienta
     const f = Object.assign(document.createElement("iframe"), { src: ruta, title: "Herramienta" }); marco.replaceChildren(f); abierta = cual; con = escogidas(); t.classList.add("abierto"); t.dataset.abierta = cual; mostrar();
   };
   const abrir = async (cual, sola) => {
+    if (cual === "hoja" && !puestas().length && !mias.length && (docs().length || misPdf.length)) { // solo documentos: se ven y se imprimen en su pantalla
+      const d = new URLSearchParams(docs().map((x) => ["doc", x])); d.set("al-lado", "1"); return meter(`/panel/documento?${d}${misPdf.length ? `#local=${await dejar(misPdf)}` : ""}`, cual);
+    }
     const q = new URLSearchParams(puestas().map((f) => ["foto", f])), { r } = pedido; if (mias.length) q.set("local", await dejar(mias));
     if (cual === "hoja") {
       const medidas = r.medidas || lee?.medidas, por = r.por || lee?.por_pagina, n = mias.length || puestas().length || 1, cada = r.copias || Math.ceil((r.total || +lee?.cuantas || 0) / n), papel = r.papel || lee?.papel;
@@ -48,9 +51,11 @@ if (t) {
     meter(`/panel/${cual}?al-lado=1#${q}`, cual);
   };
   t.addEventListener("click", (e) => {
-    const a = e.target.closest("[data-ir]"), pdf = e.target.closest("[data-pdf]"); if (e.ctrlKey || e.metaKey) return;
-    if (a) { e.preventDefault(); abrir(a.dataset.ir); } else if (pdf && matchMedia("(min-width: 900px)").matches) { e.preventDefault(); meter(pdf.getAttribute("href"), "pdf"); }
+    const a = e.target.closest("[data-ir]"), hoja = e.target.closest("[data-ver]"); if (e.ctrlKey || e.metaKey) return;
+    if (a) { e.preventDefault(); abrir(a.dataset.ir); } else if (hoja) verHoja(e, hoja);
   });
+  const verHoja = (e, x) => { e.preventDefault(); meter(`${x.getAttribute("href")}&al-lado=1`, x.dataset.ver); };
+  document.addEventListener("click", (e) => { const x = e.target.closest("[data-ver]"); if (x && !t.contains(x) && !e.ctrlKey && !e.metaKey) verHoja(e, x); });
   $("t-cerrar").addEventListener("click", cerrar); $("t-otras").addEventListener("click", () => abrir(abierta));
   $("t-guardar").addEventListener("submit", () => {
     const { hora, cuando } = pedido, q = { tipo: lee.tipo, detalle: lee.detalle || dicho.slice(0, 1500), cuando: cuando || "", dia: lee.dia, hora, entrega: lee.entrega, direccion: lee.direccion, gusta: "" };
@@ -69,6 +74,14 @@ if (t) {
     } catch { /* sin IA quedan las reglas y las opciones */ }
     delete t.dataset.leyendo; mostrar();
   };
+
+  // al imprimir, de una vez se puede cerrar el chat
+  addEventListener("message", (e) => {
+    const f = $("completar"); if (e.origin !== location.origin || e.data !== "impreso" || !f || document.querySelector(".ya-impreso")) return;
+    const d = Object.assign(document.createElement("dialog"), { className: "ya-impreso" }), boton = (t, clase, hacer) => { const b = Object.assign(document.createElement("button"), { type: "button", textContent: t, className: clase }); b.onclick = () => { d.close(); d.remove(); hacer?.(); }; return b; };
+    d.append(Object.assign(document.createElement("h2"), { textContent: "¿Ya quedó este trabajo?" }), Object.assign(document.createElement("p"), { textContent: "Si lo completás, sale de la lista. Vuelve solo si el cliente escribe." }), boton("Marcar chat como completo", "principal", () => f.requestSubmit()), boton("Todavía no", ""));
+    d.addEventListener("close", () => d.remove()); document.body.append(d); d.showModal();
+  });
 
   // la foto en grande, aquí mismo
   document.addEventListener("click", (e) => {
@@ -89,8 +102,8 @@ if (t) {
   if (dice) {
     let espera; dice.addEventListener("input", () => { dicho = dice.value; clearTimeout(espera); espera = setTimeout(leer, 1200); });
     const recibir = (f) => {
-      for (const a of f) if (/^image\//.test(a.type) && mias.length < 12) mias.push(a);
-      $("mias").replaceChildren(...mias.map((a, i) => { const b = Object.assign(document.createElement("button"), { type: "button", className: "mini" }), m = Object.assign(new Image(), { src: URL.createObjectURL(a), alt: "" }); b.setAttribute("aria-label", "Quitar esta foto"); b.title = "Quitar"; b.append(m); b.onclick = () => { mias.splice(i, 1); recibir([]); }; return b; })); mostrar();
+      for (const a of f) if (/^image\//.test(a.type) && mias.length < 12) mias.push(a); else if (a.type === "application/pdf" && misPdf.length < 12) misPdf.push(a);
+      $("mias").replaceChildren(...mias.map((a, i) => { const b = Object.assign(document.createElement("button"), { type: "button", className: "mini" }), m = Object.assign(new Image(), { src: URL.createObjectURL(a), alt: "" }); b.setAttribute("aria-label", "Quitar esta foto"); b.title = "Quitar"; b.append(m); b.onclick = () => { mias.splice(i, 1); recibir([]); }; return b; }), ...misPdf.map((a, i) => { const b = Object.assign(document.createElement("button"), { type: "button", className: "mini de-pdf", textContent: "PDF", title: `Quitar ${a.name}` }); b.onclick = () => { misPdf.splice(i, 1); recibir([]); }; return b; })); mostrar();
     };
     $("archivos").addEventListener("change", (e) => { recibir([...e.target.files]); e.target.value = ""; });
     document.addEventListener("paste", (e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); recibir(f); } });
@@ -99,10 +112,10 @@ if (t) {
   // llegó o salió algo: se conservan las fotos escogidas, se suman las nuevas y se vuelve a leer lo que pidió
   let antes = puestas(), vistas = new Set(casillas().map((x) => x.value)), suyos = null; document.addEventListener("change", () => { antes = puestas(); });
   document.addEventListener("chat:nuevo", ({ detail: d }) => {
-    for (const x of casillas()) x.checked = antes.includes(x.value) || (d.fotos.includes(x.value) && !vistas.has(x.value)); for (const x of casillas()) vistas.add(x.value); antes = puestas(); album();
+    for (const x of casillas()) x.checked = antes.includes(x.value) || (d.fotos.includes(x.value) && !vistas.has(x.value)); for (const x of casillas()) vistas.add(x.value); antes = puestas(); album(); t.dataset.docs = d.docs.join();
     const mas = suyos !== null && d.del_cliente > suyos; suyos = d.del_cliente; if (mas) { dicho = d.dicho; t.dataset.leer ||= t.dataset.leerSiempre || ""; leer(); } else mostrar();
   });
   if (lee || dice) mostrar(); else await leer();
   // en la compu, lo que pidió ya sale abierto al lado del chat
-  if (!dice && t.dataset.leer && !abierta && CUAL[pedido.accion] && puestas().length && matchMedia("(min-width: 900px)").matches) abrir(CUAL[pedido.accion], true);
+  if (!dice && t.dataset.leer && !abierta && CUAL[pedido.accion] && (puestas().length || (docs().length && pedido.accion === "imprimir")) && matchMedia("(min-width: 900px)").matches) abrir(CUAL[pedido.accion], true);
 }

@@ -30,6 +30,8 @@ _TRAZOS = {
     "ojo": '<path d="M12 4 2.5 20h19zM12 10v4M12 17h.01"/>',
     "mal": '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5M12 16h.01"/>',
     "salir": '<path d="M14 4H6v16h8M10 12h11M17.5 8.5 21 12l-3.5 3.5"/>',
+    "persona": '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.5 3.5-7 8-7s8 2.5 8 7"/>',
+    "palomita": '<path d="m5 13 4.5 4.5L19 7"/>',
     "gente": '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-4 2.5-6 6-6s6 2 6 6M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5'
              'c2 .7 3 2.5 3 5.5"/>',
     "mostrador": '<path d="M4 10h16v10H4zM2.5 10h19M7 10V5h10v5M9 15h6"/>',
@@ -112,7 +114,7 @@ _PARTES = {  # pestañas dentro de una sección: (clave, nombre, ruta, clase)
     "chats": (("pedidos", "Pedidos", "/panel/pedidos", "solo-celular"), ("chats", "Chats", "/panel/chats", ""),
               ("aprendido", "Aprendido", "/panel/chats/aprendido", ""), ("conexion", "Conexión", "/panel/chats/conexion", "")),
 }
-_DENTRO = {"trabajo": "hoja", "topper": "hoja", "texto": "hoja", "calendario": "publicaciones", "resultados": "publicaciones", "aprendido": "chats", "conexion": "chats"}
+_DENTRO = {"visor": "hoja", "trabajo": "hoja", "topper": "hoja", "texto": "hoja", "calendario": "publicaciones", "resultados": "publicaciones", "aprendido": "chats", "conexion": "chats"}
 
 
 def enlace_hoja(fotos: list[str], dicho: str = "", a: str = "hoja", **mas: str) -> str:

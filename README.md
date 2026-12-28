@@ -124,8 +124,8 @@ agentes ni la IA tienen cómo hacerlo. Si no sale, el chat lo dice y el cliente 
 
 | Pantalla | Qué muestra |
 |---|---|
-| Chats | Quién espera respuesta, los pedidos que encontró el agente y los demás chats |
-| Un chat | Textos y fotos, que se ponen al día solos, y la caja para contestar. De ahí se anota el pedido con los datos y las fotos ya puestos |
+| Chats | Como en WhatsApp: lo último primero y cuántos mensajes hay sin contestar. Lo que se marca completo sale de la lista hasta que el cliente escriba |
+| Un chat | Textos, fotos y documentos a la vista (los PDF se ven e imprimen con [PDF.js](https://mozilla.github.io/pdf.js/), de Mozilla, licencia Apache 2.0), que se ponen al día solos, y la caja para contestar. De ahí se anota el pedido con los datos y las fotos ya puestos |
 | Aprendido | Cómo trabajan (se confirma o se corrige), cuánto tardan en contestar, qué piden y las ideas |
 
 - **Primero aprende y después propone.** Lee todo el historial y anota cómo trabajan. El servidor rechaza cualquier pedido o idea

@@ -16,7 +16,7 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
 
 from .chats import LADO_FOTO, Chats
-from .datos import Conflicto, escribir_foto
+from .datos import Conflicto, NoExiste, escribir_foto
 from .paso import Paso
 from .waia import EVENTOS, Falla, Waia, firma_valida
 
@@ -149,6 +149,21 @@ class Escucha:
                 if e.codigo == 401:
                     break
         return n
+
+    async def papel(self, mensaje: int):
+        """(archivo, nombre) de un documento. Si aquí ya no está, se le pide otra vez a WhatsApp, que lo guarda unos días."""
+        try:
+            return await asyncio.to_thread(self.c.papel, mensaje)
+        except NoExiste:
+            w, id = self._waia(), await asyncio.to_thread(self.c.papel_pendiente, mensaje)
+            if not w or not id:
+                raise
+        try:
+            await asyncio.to_thread(self.c._guardar_papel, mensaje, await w.archivo(id))
+        except Falla as e:
+            if e.codigo in (404, 410):
+                await asyncio.to_thread(self.c.papel_perdido, mensaje)
+        return await asyncio.to_thread(self.c.papel, mensaje)
 
     async def revisar(self) -> None:
         """Lo que el aviso no trae solo: el estado de cada línea, un aviso apagado y el historial que no llegó."""

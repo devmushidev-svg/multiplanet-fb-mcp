@@ -22,7 +22,7 @@ from starlette.testclient import TestClient
 from panel import agenda, demo, documentos
 from panel.ia import IA
 from panel.chats import Chats, es_despedida, tapar
-from panel.datos import Conflicto
+from panel.datos import Conflicto, NoExiste
 from panel.escucha import CAMINO, Escucha
 from panel.paso import CAMINO as DE_PASO, Paso
 from panel.vistas_chats import saludo
@@ -495,7 +495,7 @@ def test_chats_en_tres_columnas(web, vivos):
     vivos.recibir(recien("t1", type="text", text={"body": "Primero"}, de="50400000001"))
     vivos.recibir(recien("t2", type="text", text={"body": "<b>Segundo</b>"}, de="50400000002"))
     lista = web.get("/panel/chats").text  # la lista abre de una vez el que más espera
-    assert "2 esperan respuesta" in lista and "Abrir en WhatsApp" in lista and "Lo que pidió" in lista
+    assert "Sin contestar<b>2</b>" in lista and "Abrir en WhatsApp" in lista and "Lo que pidió" in lista
     assert len(re.findall(r'class="fila-chat[^"]*" aria-current="true"', lista)) == 1 and "<b>Segundo</b>" not in lista
     buscado = web.get("/panel/chats?q=Primero").text
     assert "Elegí un chat" in buscado and buscado.count("fila-chat") == 1
@@ -554,7 +554,8 @@ def test_el_dueno_abre_el_pdf_y_lo_demas_solo_se_baja(web, vivos):
     assert pdf.headers["content-type"] == "application/pdf" and pdf.headers["content-disposition"].startswith("inline") and pdf.content == b"%PDF-1.4 falso"
     assert otro.headers["content-type"] == "application/octet-stream" and otro.headers["content-disposition"].startswith("attachment")
     chat = vivos.recientes()[0]["id"]
-    assert "Abrir e imprimir" in web.get(f"/panel/chats/{chat}").text
+    html = web.get(f"/panel/chats/{chat}").text
+    assert f'data-mini="{ids["d1"]["id"]}"' in html and "guía.pdf" in html
     with vivos.tx() as cx:
         vivos._borrar(cx, "d1")
     assert web.get(f"/panel/chats/documento/{ids['d1']['id']}").status_code == 404  # si el cliente lo borró, aquí tampoco se abre
@@ -675,3 +676,51 @@ def test_la_caja_y_la_pagina_al_dia(web, vivos):
     d = web.get(f"/panel/chats/{id}/nuevos").json()
     assert "Hola &lt;b&gt;" in d["html"] and "html" not in web.get(f"/panel/chats/{id}/nuevos?h={d['huella']}").json()
     assert web.post(f"/panel/chats/{id}/contestar").status_code == 403
+
+
+def test_un_chat_completo_vuelve_solo_si_el_cliente_escribe(web, vivos):
+    vivos.recibir(recien("m1"))
+    id = vivos.recientes()[0]["id"]
+    assert vivos.recientes()[0]["nuevos"] == 1 and "Marcar chat como completo" in web.get(f"/panel/chats/{id}").text
+    assert web.enviar(f"/panel/chats/{id}", que="completar").status_code == 303
+    assert vivos.recientes() == [] and vivos.sin_responder() == [] and [c["id"] for c in vivos.recientes(completos=True)] == [id]
+    assert "Cliente Inventado" in web.get("/panel/chats?ver=completos").text and "Todo al día" in web.get("/panel/chats").text
+    assert [c["id"] for c in vivos.recientes("inventado")] == [id] and "Volver a abrir" in web.get(f"/panel/chats/{id}").text  # buscándolo siempre sale
+    s = contesta("m2", "Gracias a usted", 0)
+    s["data"]["message"]["timestamp"] = str(int(time.time()) - 30)
+    vivos.recibir(s)
+    assert vivos.recientes() == []  # lo que escribe la tienda no lo reabre
+    vivos.recibir(recien("m3", hace=0, type="text", text={"body": "Otra cosa"}))
+    [c] = vivos.recientes()
+    assert c["nuevos"] == 1 and vivos.recientes(completos=True) == []
+    d = web.get(f"/panel/chats/lista?elegido={id}").json()
+    assert "Otra cosa" in d["html"] and "html" not in web.get(f"/panel/chats/lista?elegido={id}&h={d['huella']}").json()
+    web.enviar(f"/panel/chats/{id}", que="completar")
+    web.enviar(f"/panel/chats/{id}", que="abrir")
+    assert len(vivos.recientes()) == 1
+
+
+def test_un_documento_viejo_se_vuelve_a_pedir(chats, sale, monkeypatch):
+    chats.recibir(llega("m1", type="document", document={"id": "media7", "filename": "guía.pdf"}))
+    pedidos_ = []
+
+    async def archivo(self, id):
+        pedidos_.append(id)
+        if len(pedidos_) == 1:
+            return b"%PDF-1.4 falso"
+        raise Falla("ya no", 404)
+    monkeypatch.setattr(Waia, "archivo", archivo)
+    for _ in range(2):  # la segunda vez ya está aquí
+        ruta, nombre = asyncio.run(sale.papel(1))
+        assert ruta.read_bytes().startswith(b"%PDF-") and nombre == "guía.pdf"
+    assert pedidos_ == ["media7"]
+    ruta.unlink()
+    with pytest.raises(NoExiste):
+        asyncio.run(sale.papel(1))
+    assert chats.papel_pendiente(1) == ""  # en WhatsApp ya no está: no se insiste
+
+
+def test_visor_de_documentos(web, vivos):
+    vivos.recibir(recien("d1", type="document", document={"id": "x", "filename": "<b>.pdf"}))
+    html = web.get("/panel/documento?doc=1&doc=99&doc=abc&al-lado=1")
+    assert html.status_code == 200 and html.text.count("data-doc=") == 1 and "&lt;b&gt;.pdf" in html.text and "frame-ancestors 'self'" in html.headers["content-security-policy"]
