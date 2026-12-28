@@ -211,14 +211,18 @@ def recien(id, hace=5, de=CLIENTE, **m):
     return s
 
 
-def test_el_equipo_no_ve_los_chats(equipo, vivos):  # noqa: F811
+def test_el_equipo_atiende_los_chats(equipo, vivos):  # noqa: F811
     vivos.recibir(recien("m1"))
-    for ruta in ("/panel/chats", "/panel/chats/1", "/panel/chats/aprendido", "/panel/chats/conexion", "/panel/chats/historial.zip", "/panel/pedidos/nuevo?chat=1"):
-        r = equipo.get(ruta)
-        assert "Cliente Inventado" not in r.text and "toppers" not in r.text
-        assert r.status_code == 303 or "nuevo" in ruta
-    assert "/panel/chats" not in equipo.get("/panel/pedidos").text
+    for ruta in ("/panel/chats", "/panel/chats/1", "/panel/chats/1/nuevos", "/panel/pedidos/nuevo?chat=1"):
+        assert equipo.get(ruta).status_code == 200 and ("toppers" in equipo.get(ruta).text or "nuevo" in ruta), ruta
+    html = equipo.get("/panel/chats").text
+    assert 'href="/panel/trabajo"' in html and "/panel/chats/conexion" not in html and 'class="crear"' not in html and 'href="/panel/calcular"' not in html
+    # la llave, lo aprendido y bajar todo el historial siguen siendo del dueño
+    assert all(equipo.get(f"/panel/chats/{x}").status_code == 303 for x in ("aprendido", "conexion", "historial.zip"))
     assert equipo.enviar("/panel/chats/conexion", que="borrar", seguro="1").status_code == 403
+    vivos.ajustar(llave="wc_live_inventada")
+    assert 'id="contestar"' in equipo.get("/panel/chats/1").text
+    assert equipo.enviar("/panel/chats/1/contestar", texto="", llave=CLAVE).status_code == 409 and equipo.post("/panel/chats/1/contestar").status_code == 403
 
 
 def test_las_pantallas_no_dejan_pasar_codigo(web, vivos):
@@ -539,12 +543,6 @@ def test_lee_la_conversacion_reciente_y_no_vuelve_a_preguntar(web, vivos, monkey
     assert web.post(f"/panel/chats/{id}/leer").status_code == 403
 
 
-def test_el_equipo_no_abre_los_documentos_de_los_chats(equipo, vivos):  # noqa: F811
-    vivos.recibir(recien("d1", de="50400000001", type="document", document={"id": "media1", "filename": "guía.pdf"}))
-    vivos.guardar_archivo({"id": 1, "tipo": "document"}, b"%PDF-1.4 falso")
-    assert equipo.get("/panel/chats/documento/1").status_code == 303 and equipo.enviar("/panel/chats/1/leer").status_code == 403
-
-
 def test_el_dueno_abre_el_pdf_y_lo_demas_solo_se_baja(web, vivos):
     ids = {}
     for id, nombre, datos in (("d1", "guía.pdf", b"%PDF-1.4 falso"), ("d2", "malo.html", b"<script>alert(1)</script>")):
@@ -677,8 +675,3 @@ def test_la_caja_y_la_pagina_al_dia(web, vivos):
     d = web.get(f"/panel/chats/{id}/nuevos").json()
     assert "Hola &lt;b&gt;" in d["html"] and "html" not in web.get(f"/panel/chats/{id}/nuevos?h={d['huella']}").json()
     assert web.post(f"/panel/chats/{id}/contestar").status_code == 403
-
-
-def test_el_equipo_no_contesta_chats(equipo, vivos):  # noqa: F811
-    vivos.recibir(recien("m1"))
-    assert equipo.enviar("/panel/chats/1/contestar", texto="Hola", llave=CLAVE).status_code == 403 and equipo.get("/panel/chats/1/nuevos").status_code == 303

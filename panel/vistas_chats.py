@@ -103,14 +103,14 @@ class VistasChats:
 
     def lista(self, sesion, q: str = "", aviso=None) -> Html:
         recientes, conectado = self.c.recientes(), self.c.conectado()
-        aviso = aviso or self._problema()
+        aviso = aviso or self._problema(sesion)
         if not recientes:
             return self.m.pagina(
                 "chats", "Chats", vacio(
                     "Conectado. Todavía no llega ningún mensaje." if conectado else "Todavía no hay ninguna línea conectada.",
                     h("p", "Los chats viejos pueden tardar unas horas en llegar." if conectado else
                       "Al conectarla, aquí vas a ver quién espera respuesta, los pedidos que aparecen en los chats y qué podrían mejorar."),
-                    h("a", "Ver la conexión" if conectado else "Conectar WhatsApp", href="/panel/chats/conexion", class_="boton principal"),
+                    sesion["dueno"] and h("a", "Ver la conexión" if conectado else "Conectar WhatsApp", href="/panel/chats/conexion", class_="boton principal"),
                     dibujo="chats"), sesion=sesion, aviso=aviso)
         primero = None if q else self.c.chat((self.c.sin_responder() or recientes)[0]["id"])
         return self.m.pagina(  # en la compu se ve de una vez el que más espera; en el celular, solo la lista
@@ -118,13 +118,13 @@ class VistasChats:
             self._conversacion(sesion, primero) if primero else h("div", vacio("Elegí un chat de la lista.", dibujo="chats"), class_="conversa"),
             primero and self._al_lado(sesion, primero), sesion=sesion, aviso=aviso, clase="mesa", entera=True, guiones=("trabajo.js", "conversa.js"))
 
-    def _problema(self):
+    def _problema(self, sesion):
+        ver = sesion["dueno"] and h("p", h("a", "Ver la conexión", href="/panel/chats/conexion"))
         if falla := self.c.ajuste("falla"):
-            return ("ojo", falla, h("p", h("a", "Ver la conexión", href="/panel/chats/conexion")))
+            return ("ojo", falla, ver)
         caidas = [x["nombre"] or mostrar_telefono(x["telefono"]) or "una línea" for x in self.c.lineas()
                   if x["estado"] in ("disconnected", "banned", "sin recibir")] if self.c.conectado() else []
-        return ("ojo", f"No están llegando mensajes de {' ni de '.join(caidas)}.",
-                h("p", h("a", "Ver la conexión", href="/panel/chats/conexion"))) if caidas else None
+        return ("ojo", f"No están llegando mensajes de {' ni de '.join(caidas)}.", ver) if caidas else None
 
     # -- un chat ---------------------------------------------------------------------------
 
@@ -197,7 +197,7 @@ class VistasChats:
                                              h("div", (h("button", r["titulo"], type="button", data_pone=r["texto"]) for r in self.respuestas()), class_="guardadas"), class_="rapidas", role="group", aria_label="Respuestas para tocar"),
                      h("label", icono("mas"), h("span", "Mandar una foto o un documento", class_="oculto"), h("input", type="file", name="archivo", accept="image/*,.pdf,.docx,.xlsx,.pptx"), class_="adjuntar"),
                      h("div", h("p", h("span"), h("button", "Quitar", type="button", class_="enlace"), class_="adjunto", hidden=True),
-                       h("textarea", name="texto", rows=1, maxlength=4096, placeholder="Escribí tu respuesta", aria_label="Tu respuesta"), class_="escribir"),
+                       h("textarea", name="texto", rows=1, maxlength=4096, placeholder="Escribí aquí", aria_label="Tu respuesta"), class_="escribir"),
                      h("button", icono("publicar"), h("span", "Enviar"), class_="principal"), h("p", class_="malo", role="alert"), id="contestar", data_wa=c["telefono"] and f"https://wa.me/{c['telefono']}" or None, data_ruta=f"/panel/chats/{c['id']}")
         return [self.c.ajuste("llave") and c["mensajes"] and h("small", "Escribió hace más de 24 horas. A esta altura, WhatsApp solo deja contestar desde su app."),
                 c["telefono"] and h("a", "Abrir en WhatsApp", href=f"https://wa.me/{c['telefono']}", target="_blank", rel="noopener noreferrer", class_="boton principal")]

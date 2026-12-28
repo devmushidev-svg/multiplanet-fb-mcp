@@ -117,7 +117,7 @@ reciben las que más y menos gente vio.
 
 ### Chats de WhatsApp
 
-Solo los ve quien es dueño del panel. Se conectan en **Chats → Conexión** con una llave de [WAIA Connect](https://waiaconnect.com),
+Los atiende el equipo: es lo primero que ve al entrar. La conexión, lo aprendido y bajar el historial son solo del dueño. Se conectan en **Chats → Conexión** con una llave de [WAIA Connect](https://waiaconnect.com),
 que usa la función oficial de WhatsApp Business para tener la app y una conexión a la vez (*Coexistence*). Se contesta desde
 el mismo chat, con texto, fotos o documentos, hasta 24 horas después del último mensaje del cliente. **Solo sale lo que una persona escribe y manda**: ni los
 agentes ni la IA tienen cómo hacerlo. Si no sale, el chat lo dice y el cliente sigue como pendiente. El envío está probado con un WAIA de mentira.
@@ -270,10 +270,10 @@ En Linux o Mac es igual, con `python3 -m venv venv`, `venv/bin/python` y `export
 
 ### La pantalla de los empleados
 
-Quien entra con cuenta del equipo (Ajustes, Equipo) ve cuatro partes: **Mostrador** (los trabajos en columnas), **Trabajo nuevo**, **Calcular** y
-**Respuestas**. En Trabajo nuevo se pone la foto y lo que pide el cliente, y quedan tres opciones a un toque: solo imprimir, topper o documento
-(ordenado, o copiado tal cual). Se abren ahí mismo, y al documento se le piden los cambios con palabras.
-Al lado de cada chat sale lo mismo ya lleno con sus fotos y lo que se habló; los chats solo los ve el dueño. Al imprimir, las medidas nunca
+Quien entra con cuenta del equipo (Ajustes, Equipo) ve tres partes: **Chats** (es lo primero que sale), **Mostrador** (los trabajos en columnas) y
+**Trabajo nuevo**, para el cliente que llega sin escribir. En las dos se trabaja igual, con tres opciones a un toque: solo imprimir, sacar imágenes de
+una foto o documento (ordenado, o copiado tal cual). Se abren ahí mismo, ya llenas con las fotos y lo que se habló, y al documento se le piden los
+cambios con palabras. Al imprimir, las medidas nunca
 deforman ni cortan la foto. Las cuentas se prueban con `node --test tests/*.test.mjs` (pytest también las corre si hay Node).
 
 El equipo entra sin contraseña por un enlace que siempre es el mismo (Ajustes, Equipo). Ese enlace no abre la cuenta del dueño.

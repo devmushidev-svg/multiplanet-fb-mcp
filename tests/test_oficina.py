@@ -30,7 +30,7 @@ def test_la_oficina_es_solo_del_dueno(anonimo):
 
 def test_el_equipo_no_ve_la_oficina(equipo):  # noqa: F811
     r = equipo.get("/panel/oficina.json")
-    assert r.status_code == 303 and r.headers["location"].startswith("/panel/mostrador")
+    assert r.status_code == 303 and r.headers["location"].startswith("/panel/chats")
 
 
 def test_la_oficina_muestra_lo_que_pasa_y_ningun_secreto(web, caminos):  # noqa: F811

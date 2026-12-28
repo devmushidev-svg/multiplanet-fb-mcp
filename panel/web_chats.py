@@ -1,4 +1,4 @@
-"""Páginas de los chats de WhatsApp. Todas son del dueño: el equipo no entra aquí."""
+"""Páginas de los chats de WhatsApp. Los atiende el equipo; la conexión, lo aprendido y bajar el historial son solo del dueño."""
 
 from __future__ import annotations
 
@@ -43,11 +43,11 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
             raise Conflicto("Actualizá la página e intentá otra vez.")
         return int(v)
 
-    @ruta("/panel/chats", ["GET"])
+    @ruta("/panel/chats", ["GET"], equipo=True)
     async def chats_lista(request, sesion):
         return pagina(ver.lista(sesion, request.query_params.get("q", "").strip()[:80], aviso_de(request)))
 
-    @ruta("/panel/chats/{id:int}", ["GET", "POST"])
+    @ruta("/panel/chats/{id:int}", ["GET", "POST"], equipo=True)
     async def chat(request: Request, sesion, form=None):
         id = request.path_params["id"]
         if form is None:
@@ -58,7 +58,7 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
         chats.ya_esta(id)
         return ir("/panel/chats", "ya")
 
-    @ruta("/panel/chats/{id:int}/leer", ["POST"], maximo=10_000)
+    @ruta("/panel/chats/{id:int}/leer", ["POST"], equipo=True, maximo=10_000)
     async def chat_leer(request: Request, sesion, form):
         """Qué hay que hacer según la conversación. Lo pide trabajo.js; si ya se leyó y no hay nada nuevo, contesta lo guardado."""
         id = request.path_params["id"]
@@ -72,7 +72,7 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
             return JSONResponse({"error": str(e)}, 409)
         return JSONResponse({"pedido": r})
 
-    @ruta("/panel/chats/{id:int}/contestar", ["POST"], maximo=MAX_ADJUNTO + 100_000)
+    @ruta("/panel/chats/{id:int}/contestar", ["POST"], equipo=True, maximo=MAX_ADJUNTO + 100_000)
     async def chat_contestar(request: Request, sesion, form):
         """Lo que una persona escribió en la caja del chat. Si falla, el texto se queda en la caja: `repetir` dice si vale la misma clave."""
         archivo = form.get("archivo")
@@ -83,7 +83,7 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
             return JSONResponse({"error": str(e), "repetir": isinstance(e, Falla) and not e.codigo}, 409)
         return JSONResponse({"ok": True})
 
-    @ruta("/panel/chats/{id:int}/nuevos", ["GET"])
+    @ruta("/panel/chats/{id:int}/nuevos", ["GET"], equipo=True)
     async def chat_nuevos(request, sesion):
         """La conversación como está ahora, si cambió desde la que ya tiene la página."""
         c = chats.chat(request.path_params["id"])
@@ -94,7 +94,7 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
         t = chats.trabajo(c)
         return JSONResponse({"huella": huella, "html": html, "dicho": t["dicho"], "fotos": [f"/panel/chats/foto/{s}" for s in t["fotos"]], "espera": bool(c["mensajes"]) and not c["mensajes"][-1]["mio"], "del_cliente": sum(not m["mio"] for m in c["mensajes"])})
 
-    @ruta("/panel/chats/documento/{id:int}", ["GET"])
+    @ruta("/panel/chats/documento/{id:int}", ["GET"], equipo=True)
     async def chat_documento(request, sesion):
         archivo, nombre = chats.papel(request.path_params["id"])
         with archivo.open("rb") as f:
@@ -103,7 +103,7 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
         return FileResponse(archivo, media_type="application/pdf" if es_pdf else "application/octet-stream", filename=nombre,
                             content_disposition_type="inline" if es_pdf else "attachment", headers={"Cache-Control": "no-store"} | (AL_LADO if es_pdf else {}))
 
-    @ruta("/panel/chats/foto/{sha}", ["GET"])
+    @ruta("/panel/chats/foto/{sha}", ["GET"], equipo=True)
     async def chat_foto(request, sesion):
         archivo = chats.ruta_foto(request.path_params["sha"], chica="m" in request.query_params)
         if not archivo.is_file():

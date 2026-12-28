@@ -127,7 +127,7 @@ class Marco:
         self.tz, self.reloj, self.con_publicaciones, self.avisos, self.simulado = tz, reloj, con_publicaciones, avisos, simulado
 
     def inicio(self, sesion: dict) -> str:
-        return "/panel" if self._todo(sesion) else "/panel/pedidos" if sesion["dueno"] else "/panel/mostrador"
+        return "/panel" if self._todo(sesion) else "/panel/pedidos" if sesion["dueno"] else "/panel/chats"
 
     def _todo(self, sesion: dict) -> bool:
         return self.con_publicaciones and sesion["dueno"]
@@ -140,9 +140,8 @@ class Marco:
                     ("calendario", "Calendario", "/panel/calendario", "solo-compu"),
                     ("resultados", "Resultados", "/panel/resultados", "solo-compu"),
                     ("agentes", "Agentes", "/panel/agentes", "")]
-        if not sesion["dueno"]:  # quien atiende: solo lo que usa en el mostrador
-            return [("mostrador", "Mostrador", "/panel/mostrador", ""), ("hoja", "Trabajo nuevo", "/panel/trabajo", ""),
-                    ("calcular", "Calcular", "/panel/calcular", ""), ("respuestas", "Respuestas", "/panel/respuestas", "")]
+        if not sesion["dueno"]:  # quien atiende: los chats primero, y lo que usa en el mostrador
+            return [("chats", "Chats", "/panel/chats", ""), ("mostrador", "Mostrador", "/panel/mostrador", ""), ("hoja", "Trabajo nuevo", "/panel/trabajo", "")]
         return [("pedidos", "Pedidos", "/panel/pedidos", ""), ("calcular", "Calcular", "/panel/calcular", ""),
                 ("chats", "Chats", "/panel/chats", "solo-compu")]
 
@@ -173,7 +172,7 @@ class Marco:
         grupo, numeros = _DENTRO.get(seccion, seccion), self.avisos()
         return h("nav", (h("a", n, numeros.get(c, 0) > 0 and c != seccion and grupo == "pedidos" and h("b", numeros[c], class_="cuantos"), href=r,
                            class_=k or None, aria_current="true" if c == seccion else None) for c, n, r, k in _PARTES[grupo]),
-                 class_=f"partes p-{grupo}", aria_label="Dentro de esta sección") if grupo in _PARTES and (grupo != "pedidos" or sesion["dueno"]) else None
+                 class_=f"partes p-{grupo}", aria_label="Dentro de esta sección") if grupo in _PARTES and (grupo not in ("pedidos", "chats") or sesion["dueno"]) else None
 
     def pagina(self, seccion: str, titulo: str, *cuerpo, sesion: dict, aviso: tuple | None = None, refrescar: bool = False,
                volver: str | None = None, barra=None, junto=None, clase: str = "", cabeza=None, entera: bool = False,
@@ -192,7 +191,8 @@ class Marco:
                      data_dentro=clave == "publicaciones" and seccion in ("calendario", "resultados") or
                      clave == "pedidos" and grupo == "chats")
                    for clave, nombre, ruta, c in self._secciones(sesion)]
-        enlaces.insert(1 if len(enlaces) == 3 else 2, self._crear(sesion))
+        if sesion["dueno"]:
+            enlaces.insert(1 if len(enlaces) == 3 else 2, self._crear(sesion))
         arriba = h("header",
                    marca(href=self.inicio(sesion)),
                    todo and (h("span", "Modo de prueba", class_="de-prueba", title="Nada de lo que aprobés sale en Facebook.")

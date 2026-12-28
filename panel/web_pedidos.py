@@ -63,7 +63,7 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ver_chats: VistasChats | None = No
         def id(clave):
             x = str(v.get(clave) or "")
             return int(x) if re.fullmatch(r"\d{1,9}", x) else None
-        if not ver_chats or not sesion["dueno"] or not (id("chat") or id("propuesta")):
+        if not ver_chats or not (id("chat") or id("propuesta")):
             return {}, secrets.token_urlsafe(16)
         p = ver_chats.c.propuesta(id("propuesta")) if id("propuesta") else None
         sabe = ver_chats.prellenar(ver_chats.c.chat(p["chat_id"] if p else id("chat")), p)

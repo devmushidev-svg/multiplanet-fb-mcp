@@ -28,7 +28,7 @@ def test_el_tablero_lleva_cada_trabajo_al_siguiente_paso(equipo, ped):  # noqa: 
 def test_el_equipo_ve_lo_suyo_y_el_dueno_tambien(equipo, ped):  # noqa: F811
     for ruta in ("/panel/mostrador", "/panel/hoja", "/panel/respuestas"):
         r = equipo.get(ruta)
-        assert r.status_code == 200 and "Publicaciones" not in r.text and "/panel/chats" not in r.text, ruta
+        assert r.status_code == 200 and "Publicaciones" not in r.text, ruta
     assert "Primero" not in equipo.get("/panel/hoja").text and 'type="module"' in equipo.get("/panel/hoja").text
 
 
@@ -71,7 +71,7 @@ def test_el_equipo_entra_con_el_mismo_enlace_sin_contrasena(web, ped, app):  # n
         assert "Ashley" in otra.get(camino).text and otra.get(camino[:-1] + "_x").status_code == 404
         assert otra.get("/panel/mostrador").status_code == 303
         r = otra.post(camino, data={"nombre": "Ashley"})
-        assert r.headers["location"] == "/panel/mostrador" and "Mostrador" in otra.get("/panel/mostrador").text
+        assert r.headers["location"] == "/panel/chats" and "Mostrador" in otra.get("/panel/mostrador").text
         assert otra.get("/panel/equipo").status_code == 303
         for malo in ("mario", "Nadie", ""):  # el enlace no abre la cuenta del dueño
             assert otra.post(camino, data={"nombre": malo}).status_code == 200

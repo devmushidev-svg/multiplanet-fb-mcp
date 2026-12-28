@@ -78,7 +78,7 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ia: IA, chats: Chats | None = None
     async def texto(request: Request, sesion, form=None):
         if form is None:
             m = request.query_params.get("mensaje", "")
-            previo = chats.contenido(int(m)) if chats and sesion["dueno"] and m.isascii() and m.isdecimal() and len(m) < 10 else ""
+            previo = chats.contenido(int(m)) if chats and m.isascii() and m.isdecimal() and len(m) < 10 else ""
             return pagina(ver.texto(sesion, ia.lista(), previo, al_lado=al_lado(request)), al_lado=al_lado(request))
         escrito = str(form.get("texto", ""))
         if not escrito.strip():
