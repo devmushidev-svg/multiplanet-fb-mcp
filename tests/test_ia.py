@@ -9,14 +9,29 @@ from datetime import date
 
 import httpx
 import pytest
+from PIL import Image, ImageDraw
 from test_paginas_pedidos import equipo, ped  # noqa: F401
 
-from panel import documentos
+from panel import documentos, enderezar
 from panel.datos import Conflicto
 from panel.ia import IA, TOPE, comparar, ordenar, ordenar_pedido, ordenar_respuestas
 from panel.pedidos import que_falta
 
 FOTO = b"\xff\xd8" + b"x" * 200
+
+
+def hoja(giro: int = 0) -> bytes:
+    """Una hoja con renglones, girada."""
+    im = Image.new("RGB", (900, 1200), "white")
+    d = ImageDraw.Draw(im)
+    for y in range(80, 1120, 40):
+        for x in range(80, 800, 34):
+            d.rectangle((x, y, x + 22, y + 14), fill="black")
+    b = io.BytesIO()
+    im.rotate(giro, expand=True, fillcolor="white").save(b, "JPEG")
+    return b.getvalue()
+
+
 IMAGEN = base64.b64encode(b"\xff\xd8" + b"i" * 300).decode()
 CUENTA, LLAVE = "a" * 32, "llave-inventada-de-cloudflare"
 
@@ -88,7 +103,9 @@ def test_transcribir_y_buscar_la_original(ped):  # noqa: F811
         return bien({"choices": [{"message": {"content": "Hola\nmundo"}}]})
     ia, _ = falsa(ped, contesta)
     ped.ajustar(ia_cuenta=CUENTA, ia_llave=LLAVE)
-    assert asyncio.run(ia.transcribir(FOTO)) == "Hola\nmundo"
+    assert asyncio.run(ia.transcribir(hoja())) == "Hola\nmundo"
+    with pytest.raises(Conflicto, match="no se pudo abrir"):
+        asyncio.run(ia.transcribir(FOTO))
     with pytest.raises(Conflicto, match="no está conectada"):
         asyncio.run(ia.parecidas(FOTO))
     with pytest.raises(Conflicto):
@@ -164,11 +181,11 @@ def _contesta(ped, *respuestas):
 def test_arma_el_documento_y_lo_cambia_con_palabras(ped):  # noqa: F811
     borrador = "recomendacion de Ana Zuniga 0801-1990-00012 cel 9999-0001 ~~malo~~ se encuentra pendi solvente"
     ia, mando = _contesta(
-        ped, borrador, "[tipo] recomendacion\n# CARTA DE RECOMENDACIÓN\n^\n\nYo, **ANA ZÚÑIGA**, D.N.I. **0801-1990-0012**, pendiente.\n\n[firma] **ANA ZÚÑIGA** / [firma] Gerente\n[ojo] Leí bien\n[ojo] Falta el cargo",
+        ped, "1", borrador, "[tipo] recomendacion\n# CARTA DE RECOMENDACIÓN\n^\n\nYo, **ANA ZÚÑIGA**, D.N.I. **0801-1990-0012**, pendiente.\n\n[firma] **ANA ZÚÑIGA** / [firma] Gerente\n[ojo] Leí bien\n[ojo] Falta el cargo",
         '{"tamano": 14, "papel": "a4", "letra": "Robada", "margen": 900}\nIGUAL', "{}\n# JUNTA\n\nOtro texto.", "{}\nIGUAL")
-    d = asyncio.run(ia.documento([FOTO], "Cliente: es para un trabajo"))
+    d = asyncio.run(ia.documento([hoja()], "Cliente: es para un trabajo"))
     assert d["texto"] == "# CARTA DE RECOMENDACIÓN\n\nYo, **ANA ZÚÑIGA**, D.N.I. **0801-1990-0012**, pendiente.\n\n[firma] ANA ZÚÑIGA / Gerente"
-    assert d["estilo"]["letra"] == "Times New Roman" and "malo" not in d["copia"] and "para un trabajo" in mando[1]["messages"][1]["content"]
+    assert d["estilo"]["letra"] == "Times New Roman" and "malo" not in d["copia"] and "para un trabajo" in mando[2]["messages"][1]["content"]
     juntos = " ".join(d["ojo"])
     for aviso in ("tiene 12 números", "«Zuniga» y puse «Zúñiga»", "«9999» y no quedó", "«pendi» y puse «pendiente»", "Falta el cargo", "tachado no va: «malo»"):
         assert aviso in juntos, aviso
@@ -229,3 +246,19 @@ def test_pedido_trae_que_contestar(ped):  # noqa: F811
     assert "YA mandó" in mando[1]["messages"][0]["content"]
     with pytest.raises(Conflicto):
         asyncio.run(ia.pedido("Cliente: Hola"))
+
+
+@pytest.mark.parametrize("giro", [0, 90, 180, 270, 4, 86])
+def test_endereza_la_hoja_acostada(giro):
+    im = enderezar.abrir(hoja(giro))
+    assert enderezar.acostada(im) == (giro in (90, 270, 86))
+    im, copias = enderezar.dos_posibles(hoja(giro))
+    assert im.height > im.width and len(copias) == 2 and max(enderezar.abrir(copias[0]).size) <= 900
+    a, b = (enderezar.abrir(x) for x in enderezar.partes(im, False))
+    assert a.width == b.width == im.width and a.height + b.height > im.height  # se repite un pedazo: no se parte ningún renglón
+
+
+def test_reconoce_que_foto_es_y_un_dato_por_renglon(ped):  # noqa: F811
+    ia, _ = _contesta(ped, "Currículum.", "borrador", "no sé")
+    assert [asyncio.run(ia.que_es(hoja())) for _ in range(3)] == ["curriculum", "borrador", "foto"]
+    assert IA._derecho("[dato] A: 1   [dato] B: 2") == "[dato] A: 1\n[dato] B: 2"

@@ -77,6 +77,15 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
         c = chats.chat(id)
         t = chats.trabajo(c)
         try:
+            if mirar := chats.por_mirar(t, c):  # una foto sin explicación también dice qué quiere
+                async def ver_foto(mensaje, archivo):
+                    try:
+                        chats.guardar_que(mensaje, await ia.que_es(await asyncio.to_thread(archivo.read_bytes)))
+                    except (Conflicto, OSError):
+                        pass  # se sigue sin eso
+                await asyncio.gather(*(ver_foto(*x) for x in mirar))
+                c = chats.chat(id)
+                t = chats.trabajo(c)
             if not (r := chats.leido(id, t["lineas"])):
                 r = await ia.pedido("\n".join(t["lineas"]), True, chats.saludado(c))
                 chats.guardar_leido(id, t["lineas"], r)

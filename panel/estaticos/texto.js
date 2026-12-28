@@ -62,7 +62,7 @@ const poner = (texto, estilo, nuevo = true) => {
 const ojo = () => { const o = hechos[modo]?.ojo || []; const blanco = papel.textContent.includes("____"); $("ojo").hidden = !fotos.length && !blanco; $("ojo").replaceChildren(...(o.length ? [Object.assign(el("b"), { textContent: "Confirmá con el cliente" }), ...o.map((t) => Object.assign(el("p"), { textContent: t }))] : [Object.assign(el("p"), { textContent: fotos.length ? "Comparalo con la foto: nombres, números y fechas." : "Llená lo que quedó en blanco." })])); };
 
 const jpeg = async (archivo) => {
-  const i = await createImageBitmap(archivo), e = Math.min(1, (fotos.length > 2 ? 1300 : 1600) / Math.max(i.width, i.height)), c = Object.assign(el("canvas"), { width: Math.round(i.width * e), height: Math.round(i.height * e) }), x = c.getContext("2d");
+  const i = await createImageBitmap(archivo), e = Math.min(1, (fotos.length > 2 ? 1300 : fotos.length > 1 ? 1700 : 2200) / Math.max(i.width, i.height)), c = Object.assign(el("canvas"), { width: Math.round(i.width * e), height: Math.round(i.height * e) }), x = c.getContext("2d");
   x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = "high"; x.drawImage(i, 0, 0, c.width, c.height);
   return new Promise((ok) => c.toBlob(ok, "image/jpeg", .85));
 };
@@ -75,7 +75,7 @@ const estado = (...dice) => { f.dataset.estado = dice.length ? "trabajando" : ll
 const leer = async () => {
   if (!fotos.length) return; const mio = ++turno, de = modo; decir();
   try {
-    let r; if (de === "orden") { estado([0, "Leyendo la foto…", "Tarda unos 15 segundos"], [6, "Armando el documento…", "Ya casi"], [18, "Terminando…", "Está tardando un poco más de lo normal"]); r = await pedir("documento", [["dicho", dicho], ...(await Promise.all(fotos.map(jpeg))).map((b) => ["foto", b])]); }
+    let r; if (de === "orden") { estado([0, "Leyendo la foto…", "Tarda unos 25 segundos"], [12, "Armando el documento…", "Ya casi"], [35, "Terminando…", "Está tardando un poco más de lo normal"]); r = await pedir("documento", [["dicho", dicho], ...(await Promise.all(fotos.map(jpeg))).map((b) => ["foto", b])]); }
     else { r = { texto: "" }; for (const [i, a] of fotos.entries()) { estado([0, "Copiando el texto…", fotos.length > 1 ? `Hoja ${i + 1} de ${fotos.length}` : "Tarda unos 10 segundos"]); r.texto += `${(await pedir("transcribir", [["foto", await jpeg(a)]])).texto}\n\n`; if (mio !== turno) return; } }
     if (mio !== turno) return; hechos[de] = { ojo: r.ojo || [] }; if (r.copia) hechos.copia = { texto: r.copia, como: { ...BASICO, papel: como.papel, subrayado: false } }; poner(r.texto, r.estilo ? { ...r.estilo, papel: como.papel } : como); ojo();
   } catch (e) { if (mio === turno) decir(e.message || "Esa foto no se pudo leer."); } finally { if (mio === turno) estado(); }

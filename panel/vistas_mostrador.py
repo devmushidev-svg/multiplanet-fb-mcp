@@ -221,7 +221,7 @@ class VistasMostrador:
               h("form", csrf(sesion), oculto(que="sin-google"), h("button", "Quitar la llave de Google"), method="post", action="/panel/ia") if con_google else
               h("form", csrf(sesion), oculto(que="google"), h("label", "Llave de Google Cloud", h("input", type="password", name="llave", required=True, maxlength=100, autocomplete="off", placeholder="AIza…")),
                 h("button", "Guardar llave"), method="post", action="/panel/ia", class_="ficha", data_una_vez=True)),
-            h("section", h("h2", "Qué se manda"), h("p", "La foto que alguien elija para sacar figuras o transcribir, y la conversación reciente de cada chat que abrás, para saber qué pidió. No van su "
+            h("section", h("h2", "Qué se manda"), h("p", "De cada chat que se abra: la conversación reciente y una copia chica de las últimas fotos del cliente, para saber qué pidió. También la foto que se use para sacar figuras o hacer un documento. No van su "
                                                         "nombre de contacto ni su teléfono. Cloudflare dice que no lo guarda ni entrena con eso. "
                                                         "No uses fotos donde salgan niños."),
               h("p", "«Buscar con esta foto» le da la foto a Google por una dirección que dura 15 minutos.")),

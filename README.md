@@ -273,7 +273,7 @@ En Linux o Mac es igual, con `python3 -m venv venv`, `venv/bin/python` y `export
 Quien entra con cuenta del equipo (Ajustes, Equipo) ve tres partes: **Chats** (es lo primero que sale), **Mostrador** (los trabajos en columnas) y
 **Trabajo nuevo**, para el cliente que llega sin escribir. En las dos se trabaja igual, con tres opciones a un toque: solo imprimir, sacar imágenes de
 una foto o documento (ordenado, o copiado tal cual). Se abren ahí mismo, ya llenas con las fotos y lo que se habló, y al documento se le piden los
-cambios con palabras. Al imprimir, las medidas nunca
+cambios con palabras. La hoja de currículum llena a mano se reconoce sola, aunque la foto venga acostada. Al imprimir, las medidas nunca
 deforman ni cortan la foto. Las cuentas se prueban con `node --test tests/*.test.mjs` (pytest también las corre si hay Node).
 
 El equipo entra sin contraseña por un enlace que siempre es el mismo (Ajustes, Equipo). Ese enlace no abre la cuenta del dueño.

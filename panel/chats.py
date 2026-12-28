@@ -24,6 +24,10 @@ from .datos import Base, Conflicto, NoExiste, desde_iso, escribir_foto, iso, rut
 from .pedidos import TIPOS, mostrar_telefono
 from .waia import motivo
 
+# cómo se le cuenta a la IA qué foto mandó
+QUE_ES = {"curriculum": "la hoja de currículum llena a mano", "borrador": "la foto de un borrador escrito a mano", "documento": "la foto de un documento impreso",
+          "topper": "la foto de un topper"}
+
 GUARDAR_FOTOS = timedelta(days=90)  # y el texto de los documentos
 GUARDAR_TEXTO = timedelta(days=365)
 PENDIENTE = timedelta(days=3)       # un cliente sin respuesta hace más que esto ya no es «pendiente»
@@ -111,6 +115,8 @@ CREATE TABLE salidas (  -- lo que se contesta desde el panel. Si no sale, no cue
     motivo TEXT NOT NULL DEFAULT '', envio_id TEXT NOT NULL DEFAULT '', mensaje_id INTEGER, creado TEXT NOT NULL
 );
 CREATE INDEX salidas_chat ON salidas(chat_id, creado);
+""", """
+ALTER TABLE mensajes ADD COLUMN que TEXT NOT NULL DEFAULT '';  -- qué se ve en la foto: curriculum, borrador, documento, topper o foto
 """]
 
 _CIERRA = {"ok", "okay", "oki", "okey", "vaya", "listo", "gracias", "dale", "perfecto", "excelente", "amen", "bendiciones", "igualmente",
@@ -474,12 +480,21 @@ class Chats(Base):
         for m in ahora:
             quien, que = "Tienda" if m["mio"] else "Cliente", " ".join(m["texto"].split())[:600]
             if m["tipo"] != "text":
-                que = f"[mandó {'una foto' if m['tipo'] == 'image' else NOMBRE_TIPO.get(m['tipo'], 'algo').lower()}" + (
+                que = f"[mandó {QUE_ES.get(m['que'], 'una foto') if m['foto'] else 'una foto' if m['tipo'] == 'image' else NOMBRE_TIPO.get(m['tipo'], 'algo').lower()}" + (
                     f" «{m['nombre_archivo']}»" if m["nombre_archivo"] else "") + (f" de {m['paginas']} páginas" if m["paginas"] else "") + "]" + (f" {que}" if que else "")
             if que:
                 lineas.append(f"{quien}: {tapar(que)}")
         return {"lineas": lineas, "dicho": "\n".join(m["texto"] for m in ahora if not m["mio"] and m["texto"]), "fotos": list(dict.fromkeys(m["foto"] for m in fotos))[-12:],
                 "papeles": [m for m in ahora if m["tipo"] == "document" and not m["mio"]][-8:], "del_cliente": any(not m["mio"] for m in ahora)}
+
+    def por_mirar(self, t: dict, c: dict) -> list[tuple[int, Path]]:
+        """Las fotos nuevas del cliente que nadie ha visto qué son: (mensaje, copia chica). Las tres últimas alcanzan para saber qué quiere."""
+        fotos = [m for m in c["mensajes"] if m["foto"] in t["fotos"] and not m["mio"] and not m["borrado"]][-3:]
+        return [(m["id"], self.ruta_foto(m["foto"], chica=True)) for m in fotos if not m["que"]]
+
+    def guardar_que(self, mensaje: int, que: str) -> None:
+        with self.tx() as cx:
+            cx.execute("UPDATE mensajes SET que=? WHERE id=?", (que, mensaje))
 
     def leido(self, chat: int, lineas: list[str]) -> dict | None:
         with self._conexion() as cx:

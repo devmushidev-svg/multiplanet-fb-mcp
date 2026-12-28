@@ -14,6 +14,7 @@ from datetime import date, timedelta
 
 import httpx
 
+from . import enderezar
 from .datos import MESES, Conflicto
 from .documentos import LETRAS_DOC, PAPELES_DOC, POR_TIPO, estilo
 from .pedidos import ENTREGAS, TIPOS, Pedidos
@@ -78,7 +79,16 @@ Uní en una sola línea los renglones que son del mismo párrafo, y dejá una l�
 **así**: negrita
 | celda | celda |: cada fila de una tabla
 Una línea para firmar va como ________________.
-Una palabra o parte tachada con una raya encima va así: ~~tachado~~. Los números de identidad y teléfonos, dígito por dígito. Si algo no se lee, poné [?]. Si no hay texto, contestá solo: [sin texto]. No pongás explicaciones ni ```."""
+Una palabra o parte tachada con una raya encima va así: ~~tachado~~. Los números de identidad y teléfonos, dígito por dígito. Es de Tocoa, Colón, Honduras: ese lugar sale seguido, y la letra a mano a veces engaña. Si algo no se lee, poné [?]. Si no hay texto, contestá solo: [sin texto]. No pongás explicaciones ni ```."""
+
+_EN_PARTES = "\nTe doy la hoja en 2 partes, de arriba hacia abajo. Entre una y otra se repiten unos renglones: copialos una sola vez."
+_CUAL = "Son dos copias de la misma foto, una girada al revés de la otra. ¿En cuál se lee el texto derecho, en la 1 o en la 2? Contestá solo el número."
+_QUE_ES = """¿Qué es esta foto que un cliente mandó a una papelería? Contestá solo una palabra:
+curriculum: solo si en la hoja dice CURRICULUM y tiene los datos llenos a mano
+borrador: cualquier otra hoja escrita a mano con lapicero, aunque diga constancia, carta, renuncia o recomendación
+documento: un papel con letra de imprenta: recibo, identidad, constancia ya impresa o captura con texto
+topper: un topper, letrero o decoración de pastel o fiesta
+foto: personas, dibujos, logos, paisajes o cualquier otra cosa"""
 
 _MARCAS = """Marcas de formato, al inicio del renglón:
 [membrete] NOMBRE DEL NEGOCIO | dirección | teléfono o RTN   (solo si el borrador trae el nombre con su dirección o teléfono)
@@ -126,6 +136,7 @@ curriculum:
 - **<Lugar>**: <cargo>, <tiempo>   (una por trabajo, con lo que hacía si lo dice)
 ## REFERENCIAS PERSONALES
 [dato] <Nombre>: <celular>
+(La tienda da una hoja impresa que dice CURRICULUM VITAE para llenarla a mano: con esa se hace un curriculum. Escuela es la primaria, Colegio la secundaria. Los renglones que quedaron vacíos se quitan, sin raya y sin avisar; solo se avisa si falta el nombre, la identidad o el celular.)
 cotizacion: título, fecha a la derecha, «**Para:** <cliente>», la tabla (cantidad, descripción, precio) y el total en negrita a la derecha. Sin cartas ni saludos.
 otro (cartas, solicitudes, listas, tareas, invitaciones): el formato que se acostumbra en ese tipo. En una carta: lugar y fecha a la derecha, a quién va, saludo, cuerpo, despedida y firma."""
 _CUIDADO = """- Los nombres de personas, dentro del texto y en la firma, van en MAYÚSCULAS y en **negrita**, igual que su número de identidad.
@@ -217,7 +228,7 @@ Contestá solo JSON:
 "entrega":"retira si pasa a traerlo, envio si pide que se lo lleven, o vacío","direccion":"a dónde llevarlo, o vacío","datos":{{"clave":"valor"}},
 "por_pagina":"cuántas van en cada hoja, número o vacío","cuantas":"cuántas en total, número o vacío","medidas":"ancho x alto con números, como 10x15; varias separadas por espacio; o vacío","unidad":"cm o pulgadas","papel":"carta, oficio, legal, a4, tabloide o vacío",
 "preguntar":"si falta un dato para poder hacerlo, una sola pregunta corta, de usted, con todo lo que falta; vacío si ya se puede hacer o si la tienda ya lo preguntó y espera respuesta","varios":true si pide trabajos distintos que van aparte}}
-Para imprimir fotos hace falta saber la medida o cuántas van por hoja, y cuántas son; con solo el alto o solo el ancho basta. Para un topper con foto, solo el nombre y los años: el tema y los colores ya se ven en la foto, no los preguntés. El color, solo si lo dijo. Si solo mandó una foto o un documento y no dijo para qué, "accion" va vacía. Si pide varios trabajos distintos, sacá los datos del primero y poné "varios":true."""
+Para imprimir fotos hace falta saber la medida o cuántas van por hoja, y cuántas son; con solo el alto o solo el ancho basta. Para un topper con foto, solo el nombre y los años: el tema y los colores ya se ven en la foto, no los preguntés. El color, solo si lo dijo. Si mandó la hoja de currículum llena o un borrador escrito a mano y no dijo para qué, "accion" es transcribir y el detalle dice qué documento hacer. Si mandó la foto de un topper, topper. Si solo mandó una foto o un documento impreso y no dijo para qué, "accion" va vacía. Si pide varios trabajos distintos, sacá los datos del primero y poné "varios":true."""
 
 
 _CONTESTAR = """
@@ -236,8 +247,10 @@ _SIN_MANDAR = ("El cliente TODAVÍA NO ha mandado ninguna foto ni documento. Si 
                "chat; la medida y la cantidad se preguntan después, en el mismo mensaje.",
                '\nEjemplo, si dice «Necesito unas fotos»: ["¡Claro que sí! 😊 Puede enviarlas por este chat 📲 y me dice de qué tamaño las necesita y cuántas.", "Con gusto 📸 Mándelas por aquí, por favor.", '
                '"¡Con gusto! 😊 Envíenos las fotos por este medio. ¿Las quiere en papel fotográfico o bond? 🖨️"]')
-_YA_MANDO = ("El cliente YA mandó sus fotos o documentos. No le digás que los mande o los envíe: preguntá solo lo que falta para hacerlos.",
+_YA_MANDO = ("El cliente YA mandó sus fotos o documentos. Si es una hoja de currículum llena o un borrador a mano, se le va a hacer el documento: no preguntés medidas de foto; preguntá cuántas copias o si quiere revisarlo antes. No le digás que los mande o los envíe: preguntá solo lo que falta para hacerlos.",
              '\nEjemplo, si mandó fotos y dice «me las imprime»: ["¡Con gusto! 😊 ¿De qué tamaño las necesita y cuántas de cada una? 📸", "Claro que sí 🖨️ ¿De qué medida las quiere?", "¡Con gusto! ¿Las prefiere en papel fotográfico o bond? 😊"]')
+_YA_ESCRITO = ("El cliente YA mandó escrito a mano todo lo que va en el documento, y la tienda se lo va a hacer. No le pidás datos ni que mande nada, y no preguntés medidas de foto: preguntá cuántas copias quiere, o si lo quiere revisar antes de imprimir.",
+               '\nEjemplo, si mandó la hoja de currículum llena: ["¡Con gusto! 😊 Le hacemos su currículum con esos datos. ¿Cuántas copias necesita? 📄", "Claro que sí 😊 ¿Desea revisarlo antes de imprimir?", "¡Con gusto! ¿Lo quiere a color o en blanco y negro? 🖨️"]')
 _PIDE_ENVIAR = re.compile(r"(?:env[ií]|m[aá]nd)\w*(?:las|los|la|lo)\b|puede (?:enviar|mandar)|(?:env[ií]e|mande|m[aá]nde|env[ií]en)(?:me|nos)?\b", re.I)
 
 
@@ -374,7 +387,9 @@ class IA:
         que, propias = _pregunta_pedido(hoy), ""
         if contestar:
             propias = "\n".join(f"- {x['titulo']}: {' '.join(x['texto'].split())}" for x in self.p.respuestas() if "{" not in x["texto"])[:2500]
-            mando, ejemplo = _YA_MANDO if "Cliente: [mandó" in dicho else _SIN_MANDAR
+            escrito = re.search(r"\[mandó la (?:hoja de currículum llena|foto de un borrador)", dicho)
+            mando, ejemplo = _YA_ESCRITO if escrito else _YA_MANDO if "Cliente: [mandó" in dicho else _SIN_MANDAR
+            propias = "" if escrito else propias
             que += _CONTESTAR.format(mando=mando, ejemplo=ejemplo, saludo="Hoy ya se le saludó: no saludés otra vez." if saludado else f"Hoy todavía no se le ha contestado: la primera empieza con «{saludar(self.p.local().hour)}».",
                                      propias=f"\nLo que la tienda ya tiene escrito, por si contesta justo eso (ahí sí podés copiar sus datos tal cual):\n{propias}" if propias else "")
         crudo = await self._preguntar([{"role": "system", "content": que}, {"role": "user", "content": dicho}], 1300)
@@ -390,7 +405,18 @@ class IA:
         return r | {"cuando": {hoy.isoformat(): "hoy", (hoy + timedelta(days=1)).isoformat(): "manana"}.get(r["dia"], "otro" if r["dia"] else "")}
 
     async def transcribir(self, foto: bytes) -> str:
-        return self._limpio(await self._mirar(foto, _COPIAR, 3500))  # lo tachado viene entre ~~
+        try:
+            im, copias = await asyncio.to_thread(enderezar.dos_posibles, self._foto(foto))
+        except (OSError, ValueError):
+            raise Conflicto("Esa foto no se pudo abrir. Probá con otra.") from None
+        cabeza = (await self._mirar(copias, _CUAL, 5)).strip().startswith("2")
+        partes = await asyncio.to_thread(enderezar.partes, im, cabeza)
+        return self._limpio(await self._mirar(partes, _COPIAR + (_EN_PARTES if len(partes) > 1 else ""), 3500))  # lo tachado viene entre ~~
+
+    async def que_es(self, foto: bytes) -> str:
+        """Qué mandó, para saber qué hacer sin que lo diga: curriculum, borrador, documento, topper o foto."""
+        r = re.search(r"curr[ií]culum|borrador|documento|topper", (await self._mirar(foto, _QUE_ES, 8)).lower())
+        return _pelado(r[0]) if r else "foto"
 
     @staticmethod
     def _limpio(texto: str) -> str:
@@ -403,7 +429,7 @@ class IA:
     def _derecho(texto: str) -> str:
         """Quita marcas sueltas y «[firma]» repetidos, que a veces deja el modelo."""
         r = []
-        for t in texto.splitlines():
+        for t in re.sub(r"(?<=\S)[ \t]+(?=\[dato\])", "\n", texto).splitlines():  # un dato por renglón
             if re.fullmatch(r"[\s#^>*-]+", t):
                 t = ""
             elif t.strip().lower().startswith("[firma]"):
