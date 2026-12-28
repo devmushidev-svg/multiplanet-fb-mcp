@@ -7,7 +7,7 @@ from datetime import timedelta
 from .chats import AREAS, CLASES, NOMBRE_TIPO, TEMAS, Chats
 from .datos import desde_iso, hora_12
 from .html import Html, h
-from .marco import Marco, csrf, dibujo, icono, nota, oculto, vacio
+from .marco import Marco, csrf, dibujo, enlace_hoja, icono, nota, oculto, vacio
 from .pedidos import TIPOS, mostrar_telefono
 
 
@@ -163,11 +163,14 @@ class VistasChats:
         """La columna de la derecha: el pedido que se encontró y todo lo que mandó, sin buscarlo entre los mensajes."""
         fotos = [m for m in reversed(c["mensajes"]) if m["foto"] and not m["borrado"]][:12]
         papeles = [m for m in reversed(c["mensajes"]) if m["tipo"] == "document" and not m["borrado"]][:12]
+        # lo último que escribió, para que la hoja ya salga con las medidas o las cantidades que pidió
+        dicho = "\n".join(m["texto"] for m in c["mensajes"][-12:] if not m["mio"] and not m["borrado"] and m["texto"])
         return h("aside", c["propuestas"] and h("section", h("h2", "Pedido que encontré"),
                                                 h("div", (self.propuesta(sesion, p, True) for p in c["propuestas"]), class_="propuestas")),
                  h("section", h("h2", "Fotos y documentos", h("small", len(fotos) + len(papeles))),
                    fotos and h("div", (h("a", h("img", src=f"/panel/chats/foto/{m['foto']}?m=1", alt=f"Foto del {self._cuando(m['cuando'])}",
                                                 loading="lazy"), href=f"/panel/chats/foto/{m['foto']}", target="_blank") for m in fotos), class_="muestras"),
+                   fotos and h("a", icono("impresion"), "Armar hoja con la última", href=enlace_hoja([f"/panel/chats/foto/{fotos[0]['foto']}"], dicho), class_="boton"),
                    papeles and h("ul", (h("li", icono("documento"), h("span", m["nombre_archivo"] or "Documento", h("small", " · ".join(filter(None, (
                        m["paginas"] and f"{m['paginas']} {'página' if m['paginas'] == 1 else 'páginas'}", self._cuando(m["cuando"])))))))
                        for m in papeles), class_="papeles"),

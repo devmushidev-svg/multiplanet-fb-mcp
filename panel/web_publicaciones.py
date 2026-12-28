@@ -51,7 +51,7 @@ def registrar(sitio: Sitio, almacen: Almacen, publicador: Publicador, cola: Cola
     @ruta("/panel", ["GET"], equipo=True)
     async def hoy(request, sesion):
         if not sesion["dueno"]:
-            return ir("/panel/pedidos")
+            return ir(sitio.vista.inicio(sesion))
         return pagina(ver.hoy(sesion, aviso_de(request, sesion)))
 
     @ruta("/panel/oficina.json", ["GET"])

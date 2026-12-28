@@ -59,3 +59,15 @@ for (const h of document.querySelectorAll(".hoja-agente")) h.addEventListener("t
 });
 // Al volver con «atrás» el formulario tiene que servir de nuevo.
 addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
+// Respuestas listas: lo que va entre llaves se llena y el mensaje cambia mientras se escribe.
+for (const r of document.querySelectorAll(".respuesta")) {
+  const globo = r.querySelector("[data-plantilla]"), copiar = r.querySelector("[data-copiar]"), abrir = r.querySelector("a.wa"), huecos = r.querySelectorAll("[data-hueco]");
+  for (const x of huecos) x.addEventListener("input", () => {
+    let t = globo.dataset.plantilla;
+    for (const y of huecos) if (y.value.trim()) t = t.replaceAll(`{${y.dataset.hueco}}`, y.value.trim());
+    globo.textContent = copiar.dataset.copiar = t; abrir.href = `https://wa.me/?text=${encodeURIComponent(t)}`;
+  });
+}
+// El tablero se pone al día solo, si nadie lo está usando en ese momento.
+const cada = +document.querySelector("main[data-refrescar]")?.dataset.refrescar;
+if (cada) setInterval(() => { if (!document.hidden && !document.activeElement?.matches("input, textarea, select") && !document.querySelector("[data-enviado]")) location.reload(); }, cada * 1000);

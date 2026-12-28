@@ -33,7 +33,7 @@ from zoneinfo import ZoneInfo
 
 from starlette.routing import Route
 
-from . import agentes, demo, herramientas, web, web_chats, web_pedidos, web_publicaciones
+from . import agentes, demo, herramientas, web, web_chats, web_mostrador, web_pedidos, web_publicaciones
 from .acceso import Acceso, hash_valido
 from .chats import Chats
 from .cola import Cola
@@ -84,6 +84,7 @@ def activar(mcp, *, usuario: str, clave_hash: str, carpeta: Path, tz: ZoneInfo, 
         sitio = web.Sitio(mcp, acceso, Marco(tz, pedidos.reloj, False, lambda: {"chats": len(chats.sin_responder())}), cookie_segura, enlace)
         ver_chats = VistasChats(chats, sitio.vista, False)
         web_pedidos.registrar(sitio, pedidos, ver_chats)
+        web_mostrador.registrar(sitio, pedidos)
         web_chats.registrar(sitio, chats, escucha, ver_chats)
         _al_encender(mcp, pedidos, escucha)
         return Panel(pedidos, acceso, chats=chats, escucha=escucha)
@@ -102,6 +103,7 @@ def activar(mcp, *, usuario: str, clave_hash: str, carpeta: Path, tz: ZoneInfo, 
     ver_chats = VistasChats(chats, sitio.vista, True)
     web_publicaciones.registrar(sitio, almacen, publicador, cola, pedidos, parse_fecha, enlace, medidor, ver_chats)
     web_pedidos.registrar(sitio, pedidos, ver_chats)
+    web_mostrador.registrar(sitio, pedidos)
     web_chats.registrar(sitio, chats, escucha, ver_chats)
     herramientas.registrar(mcp, almacen, ruta_bandeja, parse_fecha, enlace)
     mcp._mcp_server.instructions = (mcp._mcp_server.instructions or "") + herramientas.INSTRUCCIONES

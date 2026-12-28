@@ -162,7 +162,7 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ver_chats: VistasChats | None = No
                 raise Conflicto("Esa acción no existe.")
         except Conflicto as e:
             return pagina(ver.ficha(sesion, pedidos.pedido(id), ("error", str(e))), 409)
-        return ir(f"/panel/pedidos/{id}", ok)
+        return ir("/panel/mostrador" if form.get("volver") == "mostrador" else f"/panel/pedidos/{id}", ok)
 
     @ruta("/panel/pedidos/foto/{sha}", ["GET"], equipo=True)
     async def pedido_foto(request, sesion):
@@ -177,7 +177,7 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ver_chats: VistasChats | None = No
     @ruta("/panel/calcular", ["GET", "POST"], equipo=True, maximo=paginas.MAX_MB * 1024 * 1024)
     async def calcular(request: Request, sesion, form=None):
         if form is None:
-            return pagina(ver.calcular(sesion, aviso=aviso_de(request)))
+            return pagina(ver.calcular(sesion, {"paginas": request.query_params.get("paginas", "")[:6]}, aviso=aviso_de(request)))
         que = str(form.get("que", ""))
         try:
             if que in ("tarifa", "quitar"):
@@ -229,4 +229,4 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ver_chats: VistasChats | None = No
     if not sitio.vista.con_publicaciones:
         @ruta("/panel", ["GET"], equipo=True)
         async def raiz(request, sesion):
-            return ir("/panel/pedidos")
+            return ir(sitio.vista.inicio(sesion))

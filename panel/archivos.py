@@ -12,7 +12,7 @@ from pathlib import Path
 from .cola import ROLES
 
 CARPETA = Path(__file__).parent / "estaticos"
-_LUGAR = {"panel.css": "panel.css", "panel.js": "panel.js", "oficina.js": "oficina.js.gz", "logo.svg": "logo.svg", "geist.woff2": "fuentes/geist.woff2",
+_LUGAR = {"panel.css": "panel.css", "panel.js": "panel.js", "hoja.js": "hoja.js", "oficina.js": "oficina.js.gz", "logo.svg": "logo.svg", "geist.woff2": "fuentes/geist.woff2",
           **{f"{n}.webp": f"dibujos/{n}.webp" for n in (*ROLES, "oficina-dia", "oficina-noche")}}
 _TIPO = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2", ".webp": "image/webp",
          ".svg": "image/svg+xml"}

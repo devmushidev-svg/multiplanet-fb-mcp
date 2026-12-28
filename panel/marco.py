@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from .archivos import url
@@ -31,6 +32,9 @@ _TRAZOS = {
     "salir": '<path d="M14 4H6v16h8M10 12h11M17.5 8.5 21 12l-3.5 3.5"/>',
     "gente": '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-4 2.5-6 6-6s6 2 6 6M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5'
              'c2 .7 3 2.5 3 5.5"/>',
+    "mostrador": '<path d="M4 10h16v10H4zM2.5 10h19M7 10V5h10v5M9 15h6"/>',
+    "hoja": '<rect x="5" y="3.500" width="14" height="17" rx="1"/><path d="M12 6.500v11M8 9.500h8M8 14.500h8"/>',
+    "respuestas": '<path d="M4 5h16v11h-9l-5 4v-4H4zM8 9h8M8 12.500h5"/>',
     "agentes": '<rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 8V4M9 13h.01M15 13h.01M2.5 12v3M21.5 12v3"/>',
     "chats": '<path d="M12 4.5a8 7.5 0 0 0-6.6 11.7L4.5 20l4-1.1A8 7.5 0 1 0 12 4.5zM8.5 12h.01M12 12h.01M15.5 12h.01"/>',
     "regla": '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11M9 8h6"/>',
@@ -109,6 +113,11 @@ _PARTES = {  # pestañas dentro de una sección: (clave, nombre, ruta, clase)
 _DENTRO = {"calendario": "publicaciones", "resultados": "publicaciones", "aprendido": "chats", "conexion": "chats"}
 
 
+def enlace_hoja(fotos: list[str], dicho: str = "") -> str:
+    """Abre «Armar hoja» con estas fotos y lo que escribió el cliente. Todo va después del «#»: no llega al servidor."""
+    return "/panel/hoja#" + urlencode([("foto", f) for f in fotos[:12]] + ([("dicho", dicho[-600:])] if dicho else []))
+
+
 class Marco:
     """`con_publicaciones` es False en modo real, donde por ahora solo funcionan los pedidos."""
 
@@ -116,7 +125,7 @@ class Marco:
         self.tz, self.reloj, self.con_publicaciones, self.avisos, self.simulado = tz, reloj, con_publicaciones, avisos, simulado
 
     def inicio(self, sesion: dict) -> str:
-        return "/panel" if self._todo(sesion) else "/panel/pedidos"
+        return "/panel" if self._todo(sesion) else "/panel/pedidos" if sesion["dueno"] else "/panel/mostrador"
 
     def _todo(self, sesion: dict) -> bool:
         return self.con_publicaciones and sesion["dueno"]
@@ -129,13 +138,16 @@ class Marco:
                     ("calendario", "Calendario", "/panel/calendario", "solo-compu"),
                     ("resultados", "Resultados", "/panel/resultados", "solo-compu"),
                     ("agentes", "Agentes", "/panel/agentes", "")]
+        if not sesion["dueno"]:  # quien atiende: solo lo que usa en el mostrador
+            return [("mostrador", "Mostrador", "/panel/mostrador", ""), ("hoja", "Armar hoja", "/panel/hoja", ""),
+                    ("calcular", "Calcular", "/panel/calcular", ""), ("respuestas", "Respuestas", "/panel/respuestas", "")]
         return [("pedidos", "Pedidos", "/panel/pedidos", ""), ("calcular", "Calcular", "/panel/calcular", ""),
-                *([("chats", "Chats", "/panel/chats", "solo-compu")] if sesion["dueno"] else [])]
+                ("chats", "Chats", "/panel/chats", "solo-compu")]
 
     def _crear(self, sesion: dict) -> Html:
         cosas = [("detalle", "Anotar pedido", "/panel/pedidos/nuevo")]
         if self._todo(sesion):
-            cosas += [("calcular", "Calcular impresión", "/panel/calcular"), ("productos", "Agregar producto", "/panel/productos#nuevo"),
+            cosas += [("impresion", "Armar hoja para imprimir", "/panel/hoja"), ("calcular", "Calcular impresión", "/panel/calcular"), ("productos", "Agregar producto", "/panel/productos#nuevo"),
                       ("regla", "Enseñarles algo", "/panel/agentes#regla")]
         if len(cosas) == 1:
             return h("a", h("span", icono("mas"), class_="mas"), h("span", "Anotar", class_="dice"), href=cosas[0][2], class_="crear")
@@ -163,19 +175,20 @@ class Marco:
 
     def pagina(self, seccion: str, titulo: str, *cuerpo, sesion: dict, aviso: tuple | None = None, refrescar: bool = False,
                volver: str | None = None, barra=None, junto=None, clase: str = "", cabeza=None, entera: bool = False,
-               guiones: tuple = ()) -> Html:
+               guiones: tuple = (), refrescar_cada: int = 0) -> Html:
         """La barra de secciones, la cabeza (título y `junto`) y la hoja con el trabajo. `cabeza` reemplaza la de siempre; `entera` la
         quita: la página arma sus propias columnas. `barra`: los botones de decisión, fijos abajo en el celular."""
         numeros, todo, grupo = self.avisos(), self._todo(sesion), _DENTRO.get(seccion, seccion)
         aviso = aviso and nota(aviso[0], aviso[1], aviso[2] if len(aviso) > 2 else None, role="status")
         enlaces = [h("a", icono({"publicaciones": "publicar"}.get(clave, clave)), h("span", nombre),
                      numeros.get(clave, 0) > 0 and h("b", numeros[clave], class_="globo"), href=ruta, class_=c or None,
-                     aria_current="page" if clave == seccion or (clave == "chats" and grupo == "chats") else None,
+                     aria_current="page" if clave == seccion or (clave == "chats" and grupo == "chats") or (
+                         clave == "mostrador" and seccion == "pedidos") else None,
                      # en el celular hay menos secciones: calendario y resultados viven en Publicaciones, y los chats en Pedidos
                      data_dentro=clave == "publicaciones" and seccion in ("calendario", "resultados") or
                      clave == "pedidos" and grupo == "chats")
                    for clave, nombre, ruta, c in self._secciones(sesion)]
-        enlaces.insert(2 if todo else 1, self._crear(sesion))
+        enlaces.insert(1 if len(enlaces) == 3 else 2, self._crear(sesion))
         arriba = h("header",
                    marca(href=self.inicio(sesion)),
                    todo and (h("span", "Modo de prueba", class_="de-prueba", title="Nada de lo que aprobés sale en Facebook.")
@@ -190,7 +203,7 @@ class Marco:
                 cabeza or h("div", volver and h("a", icono("atras"), "Volver", href=volver, class_="volver"),
                             h("div", h("h1", titulo), junto, class_="titulo"), not volver and not barra and self.partes(seccion, sesion),
                             class_="cabecera"),
-                h("div", aviso, *cuerpo, class_="hoja")], class_=clase or None),
+                h("div", aviso, *cuerpo, class_="hoja")], class_=clase or None, data_refrescar=refrescar_cada or None),
             barra and h("div", barra, class_="barra")],
             refrescar, "con-barra" if barra else None, guiones)
 

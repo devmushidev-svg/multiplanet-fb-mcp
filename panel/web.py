@@ -19,7 +19,7 @@ from .datos import Conflicto, NoExiste
 
 MAX_CUERPO = 60 * 1024 * 1024
 CABECERAS = {
-    "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'self'; "
+    "Content-Security-Policy": "default-src 'none'; img-src 'self' data: blob:; media-src 'self'; style-src 'self'; "
                                "font-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; "
                                "base-uri 'none'",
     "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
@@ -104,7 +104,7 @@ class Sitio:
         if not sesion:
             return ir("/panel/entrar")
         if not (sesion["dueno"] or equipo):
-            return ir("/panel/pedidos") if request.method == "GET" else pagina(
+            return ir(self.vista.inicio(sesion)) if request.method == "GET" else pagina(
                 marco.mensaje("Eso lo hace el dueño", "Tu usuario solo puede trabajar con pedidos."), 403)
         if request.method != "POST":
             return await fn(request, sesion)

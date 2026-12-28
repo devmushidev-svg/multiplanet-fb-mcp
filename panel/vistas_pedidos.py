@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import secrets
 from datetime import date, timedelta
+from urllib.parse import quote
 
 from . import pedidos as reglas
 from .datos import DIAS_LARGOS, MESES, hora_12
 from .html import Html, h
-from .marco import DIAS, Marco, csrf, dibujo, icono, nota, oculto, vacio
+from .marco import DIAS, Marco, csrf, dibujo, enlace_hoja, icono, nota, oculto, vacio
 from .pedidos import ANTERIOR, CERRADOS, ENTREGAS, METODOS, NOMBRE_ESTADO, TIPOS, Pedidos, mostrar_telefono
 from .precios import mostrar
 
@@ -330,12 +331,18 @@ class VistasPedidos:
                                                                                 target="_blank", rel="noopener noreferrer"))),
                       class_="datos"),
                     not cerrado and h("a", "Cambiar", href=f"/panel/pedidos/{p['id']}/editar", class_="boton"))
+        idea = "" if cerrado else reglas.ideas(p)
         fotos = h("section", h("h2", "Fotos"),
+                  idea and h("div", (h("a", icono("buscar"), n, href=u + quote(idea), target="_blank", rel="noopener noreferrer", class_="boton") for n, u in (
+                      ("Ideas en Pinterest", "https://www.pinterest.com/search/pins/?q="), ("Ideas en Google", "https://www.google.com/search?udm=2&q="))), class_="botones"),
+                  idea and p["fotos"] and h("p", "Para buscar una igual: abrí la foto, clic derecho y «Buscar con Google Lens».", class_="tenue"),
                   p["fotos"] and h("div", (h("a", h("img", src=f"/panel/pedidos/foto/{f['sha']}?m=1", loading="lazy",
                                                     alt="Diseño" if f["clase"] == "diseno" else "Referencia del cliente"),
                                              h("small", "Diseño" if f["clase"] == "diseno" else "Referencia"),
                                              href=f"/panel/pedidos/foto/{f['sha']}", target="_blank") for f in p["fotos"]),
                                    class_="miniaturas"),
+                  p["fotos"] and h("a", icono("impresion"), "Armar hoja", href=enlace_hoja(
+                      [f"/panel/pedidos/foto/{f['sha']}" for f in p["fotos"]], p["detalle"]), class_="boton"),
                   not cerrado and h("details", h("summary", "Agregar foto", class_="boton"), h(
                       "form", csrf(sesion), oculto(que="foto"),
                       h("label", "Foto", h("input", type="file", name="fotos", accept="image/*", multiple=True, required=True)),
@@ -419,6 +426,8 @@ class VistasPedidos:
                    todo and ("productos", "Productos y precios", "De aquí salen los precios que se publican", "/panel/productos"),
                    ("calcular", "Calcular impresión", "Contar páginas y cobrar bien" + (". Tus tarifas" if dueno else ""),
                     "/panel/calcular"),
+                   dueno and ("mostrador", "Pantalla de los empleados", "Lo que ven al entrar: el mostrador", "/panel/mostrador"),
+                   dueno and ("respuestas", "Respuestas listas", "Los mensajes que copian para contestar", "/panel/respuestas"),
                    dueno and ("chats", "WhatsApp", "Conectar las líneas y ver los chats", "/panel/chats/conexion"),
                    dueno and ("gente", "Equipo", "Quién puede entrar a los pedidos", "/panel/equipo"),
                    dueno and ("resultados", "Cómo van los pedidos", "Atrasos y qué piden más", "/panel/pedidos/numeros"),

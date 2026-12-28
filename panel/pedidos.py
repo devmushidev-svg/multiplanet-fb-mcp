@@ -73,6 +73,26 @@ CREATE TABLE sesiones (
     credencial TEXT NOT NULL, vence TEXT NOT NULL
 );
 CREATE TABLE intentos (origen TEXT NOT NULL, creado TEXT NOT NULL);
+""", """
+CREATE TABLE respuestas (id INTEGER PRIMARY KEY, titulo TEXT NOT NULL, texto TEXT NOT NULL);
+INSERT INTO respuestas (titulo, texto) VALUES
+('Pedir los datos para imprimir', 'Con gusto. Me confirma por favor:
+1. ¿Cuántas copias?
+2. ¿A color o en blanco y negro?
+3. ¿Tamaño carta, oficio o legal?
+4. ¿Lo necesita anillado?
+5. ¿A qué hora pasa y a nombre de quién?'),
+('Ya está listo', 'Ya está listo su trabajo. El total a cancelar es de L {total}. Puede pasar a recogerlo.'),
+('Estará para más tarde', 'Con gusto se lo hacemos. Ahorita tenemos varios pedidos y estaría listo a las {hora}. ¿Le sirve?'),
+('Fotos o tarjetas', '¿Cuántas quiere en cada página, cuántas en total y en qué papel: bond, foto, sticker o cartoncillo?'),
+('Datos para un currículum', 'Para hacerle el currículum me manda por favor:
+1. Nombre completo, identidad, lugar y fecha de nacimiento
+2. Estado civil, dirección, teléfono y correo
+3. Dónde estudió y en qué años
+4. Dónde ha trabajado, en qué puesto y en qué años
+5. Dos o tres referencias con su teléfono
+6. Una foto, si quiere que la lleve'),
+('Revisar antes de imprimir', 'Le mando la muestra. Revise bien los nombres, las fechas y los números. Si todo está bien me confirma y lo imprimo.');
 """]
 
 
@@ -132,6 +152,14 @@ TIPOS: dict[str, tuple[str, str, tuple[Campo, ...]]] = {  # clave: (nombre, cóm
     "otro": ("Otro", "tu pedido", (
         Campo("cantidad", "Cantidad", "¿Cuántos necesitás?", numero=True, exigido=False),)),
 }
+
+
+def ideas(p: dict) -> str:
+    """Qué buscar para encontrar ideas parecidas: el tema y los colores, nunca el nombre ni el teléfono de nadie."""
+    que = {"topper": "topper para pastel", "papeleria": "invitación", "detalle": "detalle personalizado", "globos": "decoración con globos",
+           "flores": "arreglo floral"}.get(p["tipo"])
+    datos = [p["datos"].get(k, "") for k in ("pieza", "tema", "evento", "flores", "que", "colores")]
+    return " ".join(" ".join(filter(None, [que, *datos])).split())[:120] if que else ""
 
 
 def telefono_limpio(crudo: str) -> str:
@@ -488,6 +516,29 @@ class Pedidos(Base):
         t = sirve[-1]
         return {"tarifa": t["nombre"], "paginas": paginas, "copias": copias, "impresiones": total,
                 "centavos_cada_una": t["centavos"], "centavos": total * t["centavos"]}
+
+    # -- respuestas listas -----------------------------------------------------------------
+
+    def respuestas(self) -> list[dict]:
+        with self._conexion() as cx:
+            return [dict(f) for f in cx.execute("SELECT * FROM respuestas ORDER BY id")]
+
+    def guardar_respuesta(self, id: int, titulo: str, texto: str) -> None:
+        """Con id 0 agrega una nueva."""
+        titulo, texto = " ".join(titulo.split())[:60], texto.replace("\r\n", "\n").strip()[:1500]
+        if not titulo or not texto:
+            raise Conflicto("La respuesta necesita título y mensaje.")
+        with self.tx() as cx:
+            if id and not cx.execute("UPDATE respuestas SET titulo=?, texto=? WHERE id=?", (titulo, texto, id)).rowcount:
+                raise Conflicto("Esa respuesta ya no existe.")
+            if not id:
+                if cx.execute("SELECT count(*) FROM respuestas").fetchone()[0] >= 60:
+                    raise Conflicto("Ya hay 60 respuestas. Quitá alguna que no usen.")
+                cx.execute("INSERT INTO respuestas (titulo, texto) VALUES (?,?)", (titulo, texto))
+
+    def quitar_respuesta(self, id: int) -> None:
+        with self.tx() as cx:
+            cx.execute("DELETE FROM respuestas WHERE id=?", (id,))
 
     # -- equipo ----------------------------------------------------------------------------
 

@@ -23,7 +23,7 @@ def ped(app):
 @pytest.fixture
 def equipo(anonimo, ped):
     ped.guardar_usuario("Keyla", "clave-de-keyla")
-    assert entrar(anonimo, "clave-de-keyla", "keyla").headers["location"].startswith("/panel/pedidos")
+    assert entrar(anonimo, "clave-de-keyla", "keyla").headers["location"].startswith("/panel/mostrador")
     token = csrf(anonimo.get("/panel/ajustes").text)
     anonimo.enviar = lambda ruta, **d: anonimo.post(ruta, data={"csrf": token, **d})
     return anonimo
@@ -128,7 +128,7 @@ def test_el_equipo_no_llega_a_las_publicaciones(equipo):
     for ruta in ("/panel", "/panel/borradores", f"/panel/borradores/{id}", "/panel/revisar", "/panel/agentes", "/panel/productos",
                  "/panel/equipo", "/panel/pedidos/numeros", "/panel/actividad", "/panel/calendario", "/panel/resultados"):
         x = equipo.get(ruta)
-        assert (x.status_code, x.headers["location"]) == (303, "/panel/pedidos"), ruta
+        assert (x.status_code, x.headers["location"]) == (303, "/panel/mostrador"), ruta
     for ruta, datos in ((f"/panel/borradores/{id}/aprobar", {"version": 1}), (f"/panel/borradores/{id}/rechazar", {"version": 1}),
                         ("/panel/agentes", {"que": "encender"}), ("/panel/productos", {"nombre": "x", "precio": "1"}),
                         ("/panel/equipo", {"nombre": "Otro", "clave": "clave-larga-1"})):

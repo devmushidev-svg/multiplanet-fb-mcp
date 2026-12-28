@@ -267,6 +267,12 @@ compu con `ipconfig` y abrí `http://ESA_IP:8000/panel`. Sin HTTPS la contraseñ
 
 En Linux o Mac es igual, con `python3 -m venv venv`, `venv/bin/python` y `export VARIABLE=valor`.
 
+### La pantalla de los empleados
+
+Quien entra con cuenta del equipo (Ajustes, Equipo) ve cuatro partes: **Mostrador** (los trabajos en columnas), **Armar hoja** (varias por
+página, medidas en centímetros o un póster en hojas), **Calcular** y **Respuestas**. Nada usa IA. En «Armar hoja» todo pasa en el navegador:
+la foto no se sube. Sus cuentas se prueban con `node --test tests/hoja.test.mjs` (pytest también las corre si hay Node).
+
 ### La oficina en 3D
 
 La oficina de **Agentes** muestra lo que está haciendo cada agente de verdad (`/panel/oficina.json`, solo lectura y solo para el

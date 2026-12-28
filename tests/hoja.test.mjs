@@ -1,0 +1,76 @@
+// Las cuentas de la hoja para imprimir y lo que entiende del mensaje. Se corre con: node --test tests/hoja.test.mjs
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const codigo = readFileSync(new URL("../panel/estaticos/hoja.js", import.meta.url));
+const { PAPEL, acomodar, entender, leerMedidas, pdf } = await import("data:text/javascript;base64," + codigo.toString("base64"));
+const base = { papel: "carta", orilla: 0.5, espacio: 0.3, por: 4, medidas: [], cols: 2, filas: 2, llenar: false };
+
+// nada se sale de la hoja ni se encima
+const revisar = (p) => p.hojas.forEach((h) => h.forEach((a, i) => {
+  assert.ok(a.x >= -1e-6 && a.y >= -1e-6 && a.x + a.w <= p.w + 0.01 && a.y + a.h <= p.h + 0.01, JSON.stringify(a));
+  for (const b of h.slice(i + 1)) assert.ok(a.x + a.w <= b.x + 0.01 || b.x + b.w <= a.x + 0.01 || a.y + a.h <= b.y + 0.01 || b.y + b.h <= a.y + 0.01);
+}));
+
+test("varias por página", () => {
+  for (const por of [1, 2, 3, 4, 6, 8, 9, 10, 12, 25, 100]) for (const r of [0.5, 0.75, 1, 1.75, 3]) for (const papel of Object.keys(PAPEL)) {
+    const p = acomodar([{ r, copias: por * 2 + 1 }], { ...base, modo: "varias", por, papel });
+    assert.equal(p.hojas.length, 3);
+    assert.equal(p.hojas[0].length, por);
+    revisar(p);
+    for (const a of p.hojas[0]) assert.ok(Math.abs((a.giro ? a.h / a.w : a.w / a.h) - r) < 0.01); // nunca se estira
+  }
+});
+
+test("medidas exactas", () => {
+  const p = acomodar([{ r: 0.8, copias: 1 }], { ...base, modo: "medida", medidas: leerMedidas("16 14 12 10 8") });
+  revisar(p);
+  assert.deepEqual(p.hojas.flat().map((a) => Math.max(a.w, a.h)).sort((a, b) => b - a), [16, 14, 12, 10, 8]);
+  const q = acomodar([{ r: 1, copias: 9 }], { ...base, modo: "medida", medidas: leerMedidas("10x15cm") });
+  revisar(q);
+  assert.equal(q.hojas.flat().length, 9);
+  assert.ok(q.hojas.flat().every((a) => Math.min(a.w, a.h) === 10 && Math.max(a.w, a.h) === 15));
+  assert.throws(() => acomodar([{ r: 1, copias: 1 }], { ...base, modo: "medida", medidas: leerMedidas("23") }), /23 cm no cabe/);
+  assert.throws(() => acomodar([{ r: 1, copias: 1 }], { ...base, modo: "medida" }), /Escribí las medidas/);
+});
+
+test("póster: cada hoja sigue donde quedó la otra", () => {
+  const p = acomodar([{ r: 1.4, copias: 1 }], { ...base, modo: "poster", cols: 3, filas: 2 });
+  assert.equal(p.hojas.length, 6);
+  const [[a], [b]] = p.hojas;
+  assert.ok(Math.abs(a.x - b.x - (p.w - 1 - 1)) < 1e-6); // el ancho útil (menos las dos orillas) menos 1 cm para pegar
+  assert.ok(Math.abs(p.final[0] / p.final[1] - 1.4) < 0.001);
+});
+
+test("entiende los mensajes como los escriben", () => {
+  const casos = {
+    "Necesito que coloque 10 tarjetitas en cada página. Son 40 por todas, en cartoncillo. Paso a las 2": { por: 10, total: 40, material: "cartoncillo", hora: "14:00", cuando: "hoy" },
+    "Que queden 4 en una hoja": { por: 4 },
+    "1 en cada hoja": { por: 1 },
+    "Quisiera saber cuánto me saldría 5 imágenes por pagina": { por: 5 },
+    "Porfa imprima esas dos imágenes en una sola hoja porfa": { por: 2 },
+    "16 14 12 10 8": { medidas: "16 14 12 10 8" },
+    "14 12 10 8 cm": { medidas: "14 12 10 8" },
+    "14 CM el tamaño porfa": { medidas: "14" },
+    "tamaño 50 cm x 25 cm": { medidas: "50x25" },
+    "Es 6X8 en pulgadas": { medidas: "15.2x20.3" },
+    "Dos copias a color tamaño carta": { copias: 2, color: "Color", papel: "carta" },
+    "Favor imprimir en blanco y Negro y anillar": { color: "Blanco y negro", acabado: "Encuadernado" },
+    "un póster de 9 páginas por favor": { poster: [3, 3] },
+    "Lo necesito de 6 hojas de alto × 5 de ancho": { poster: [5, 6] },
+    "para mañana en la mañana a las 9": { cuando: "manana", hora: "09:00" },
+    "paso en la mañana": {},
+    "Buenas, ¿tienen toppers?": {},
+    "mi número es 9999-0000": {},
+    "": {},
+  };
+  for (const [dice, saca] of Object.entries(casos)) assert.deepEqual(entender(dice), saca, dice);
+});
+
+test("el PDF sale bien formado", async () => {
+  const pagina = { cm: [21.59, 27.94], px: [2, 2], jpeg: new Uint8Array([255, 216, 255, 217]) };
+  const t = Buffer.from(await pdf([pagina, pagina]).arrayBuffer()).toString("latin1"), xref = +t.match(/startxref\n(\d+)/)[1];
+  assert.ok(t.startsWith("%PDF-1.4") && t.slice(xref, xref + 4) === "xref" && t.includes("/Count 2") && t.includes("[0 0 612.00 792.00]"));
+  t.slice(xref).match(/\d{10} 00000 n/g).forEach((x, i) => assert.ok(t.slice(+x.slice(0, 10)).startsWith(`${i + 1} 0 obj`)));
+});
