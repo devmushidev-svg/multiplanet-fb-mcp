@@ -104,7 +104,7 @@ class VistasChats:
                  h("p", f"Con «{q}». ", h("a", "Ver todos", href="/panel/chats"), class_="tenue") if q else
                  h("nav", (h("a", n, k == "sin" and faltan > 0 and h("b", faltan), href="/panel/chats" + (f"?ver={k}" if k else ""), aria_current="true" if k == ver else None)
                            for k, n in (("", "Todos"), ("sin", "Sin contestar"), ("completos", "Completados"))), class_="cuales", aria_label="Qué chats ver"),
-                 self.filas(ver, elegido, q), class_="buzon", data_ver=None if q else ver, data_elegido=elegido)
+                 self.filas(ver, elegido, q), class_="buzon", data_lista=None if q else ver, data_elegido=elegido)
 
     def lista(self, sesion, q: str = "", aviso=None, ver: str = "") -> Html:
         ver = ver if ver in ("sin", "completos") else ""

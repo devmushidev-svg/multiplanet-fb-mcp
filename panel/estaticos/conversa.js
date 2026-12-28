@@ -43,11 +43,12 @@ if (rollo && chat) {
 }
 
 // La lista de la izquierda también se pone al día sola.
-const buzon = document.querySelector(".buzon[data-ver]");
+const buzon = document.querySelector(".buzon[data-lista]");
 if (buzon) {
   let h = ""; const alDia = async () => {
     if (document.hidden) return;
-    try { const r = await fetch(`/panel/chats/lista?ver=${buzon.dataset.ver}&elegido=${buzon.dataset.elegido || ""}&h=${h}`); if (!r.ok || r.redirected) return; const d = await r.json(), primera = !h; h = d.huella; if (!d.html || primera) return; const x = document.createElement("template"); x.innerHTML = d.html; buzon.querySelector(".filas-chat").replaceWith(x.content); } catch { /* en la próxima */ }
+    try { const r = await fetch(`/panel/chats/lista?ver=${buzon.dataset.lista}&elegido=${buzon.dataset.elegido || ""}&h=${h}`); if (!r.ok || r.redirected) return; const d = await r.json(), primera = !h; h = d.huella; if (!d.html || primera || buzon.matches(":active")) { if (d.html && !primera) h = "-"; return; } // si están tocando un chat, no se le quita de abajo
+      const x = document.createElement("template"); x.innerHTML = d.html; buzon.querySelector(".filas-chat").replaceWith(x.content); } catch { /* en la próxima */ }
   };
   alDia(); setInterval(alDia, 8000);
 }

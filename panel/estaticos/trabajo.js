@@ -34,6 +34,7 @@ if (t) {
   const escogidas = () => [puestas().join(), mias.length, misPdf.length, docs().join(), lee?.medidas, lee?.cuantas, lee?.por_pagina, lee?.papel, lee?.datos?.nombre, lee?.datos?.edad].join("|");
   const cerrar = () => { t.classList.remove("abierto"); marco.replaceChildren(); abierta = ""; mostrar(); };
   const meter = (ruta, cual) => { // un marco nuevo cada vez: así «atrás» en el navegador sigue sacando del chat y no de la herramienta
+    if (!/^\/panel\/(hoja|topper|texto|documento)\?/.test(ruta)) return; // nada que no sea una herramienta
     const f = Object.assign(document.createElement("iframe"), { src: ruta, title: "Herramienta" }); marco.replaceChildren(f); abierta = cual; con = escogidas(); t.classList.add("abierto"); t.dataset.abierta = cual; mostrar();
   };
   const abrir = async (cual, sola) => {
@@ -51,11 +52,11 @@ if (t) {
     meter(`/panel/${cual}?al-lado=1#${q}`, cual);
   };
   t.addEventListener("click", (e) => {
-    const a = e.target.closest("[data-ir]"), hoja = e.target.closest("[data-ver]"); if (e.ctrlKey || e.metaKey) return;
+    const a = e.target.closest("[data-ir]"), hoja = e.target.closest("a.doc[data-ver]"); if (e.ctrlKey || e.metaKey) return;
     if (a) { e.preventDefault(); abrir(a.dataset.ir); } else if (hoja) verHoja(e, hoja);
   });
   const verHoja = (e, x) => { e.preventDefault(); meter(`${x.getAttribute("href")}&al-lado=1`, x.dataset.ver); };
-  document.addEventListener("click", (e) => { const x = e.target.closest("[data-ver]"); if (x && !t.contains(x) && !e.ctrlKey && !e.metaKey) verHoja(e, x); });
+  document.addEventListener("click", (e) => { const x = e.target.closest("a.doc[data-ver]"); if (x && !t.contains(x) && !e.ctrlKey && !e.metaKey) verHoja(e, x); });
   $("t-cerrar").addEventListener("click", cerrar); $("t-otras").addEventListener("click", () => abrir(abierta));
   $("t-guardar").addEventListener("submit", () => {
     const { hora, cuando } = pedido, q = { tipo: lee.tipo, detalle: lee.detalle || dicho.slice(0, 1500), cuando: cuando || "", dia: lee.dia, hora, entrega: lee.entrega, direccion: lee.direccion, gusta: "" };

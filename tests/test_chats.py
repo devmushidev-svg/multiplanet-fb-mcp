@@ -724,3 +724,12 @@ def test_visor_de_documentos(web, vivos):
     vivos.recibir(recien("d1", type="document", document={"id": "x", "filename": "<b>.pdf"}))
     html = web.get("/panel/documento?doc=1&doc=99&doc=abc&al-lado=1")
     assert html.status_code == 200 and html.text.count("data-doc=") == 1 and "&lt;b&gt;.pdf" in html.text and "frame-ancestors 'self'" in html.headers["content-security-policy"]
+
+
+def test_solo_los_documentos_se_abren_a_la_par(web, vivos):
+    """Tocar un chat de la lista tiene que abrir el chat: nada más que un documento lleva la marca de abrirse al lado."""
+    vivos.recibir(recien("d1", type="document", document={"id": "x", "filename": "guía.pdf"}))
+    html = web.get("/panel/chats").text
+    marcas = re.findall(r"<(\w+)[^>]*\sdata-ver=[^>]*>", html)
+    assert marcas and set(marcas) == {"a"} and all('class="doc"' in x for x in re.findall(r"<a[^>]*\sdata-ver=[^>]*>", html))
+    assert 'data-lista=""' in html
