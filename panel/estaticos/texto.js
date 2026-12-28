@@ -3,11 +3,11 @@ const f = document.getElementById("texto"), $ = (id) => document.getElementById(
 const decir = (t) => { $("problema").textContent = t || ""; }, el = (e, clase = "") => Object.assign(document.createElement(e), { className: clase });
 const BASICO = JSON.parse(f.dataset.basico); let como = { ...BASICO };
 
-/** Del texto con marcas (# título, ^ centrado, > derecha, - viñeta, **negrita**, | tabla |, [firma]) a la hoja. Nunca pasa por HTML. */
+/** Del texto con marcas (# título, ^ centrado, > derecha, - viñeta, **negrita**, | tabla |, [firma], [dato]…) a la hoja. Nunca pasa por HTML. */
 const letras = (x, t) => { t.split(/\*\*(.+?)\*\*/).forEach((p, i) => { if (!p) return; if (i % 2) { const b = el("b"); b.textContent = p; x.append(b); } else x.append(p); }); if (!x.childNodes.length) x.append(el("br")); return x; };
 const dibujar = (texto) => {
-  const r = []; let tabla = null, lista = null;
-  for (const crudo of texto.trim().split("\n")) {
+  const r = [], todos = texto.trim().split("\n"); let tabla = null, lista = null;
+  for (const [n, crudo] of todos.entries()) {
     const t = crudo.trim().replace(/^- (?=\d+[.)])/, "");
     if (/^\|.*\|?$/.test(t) && t.length > 1) {
       const celdas = t.replace(/^\||\|$/g, "").split("|").map((c) => c.trim()); if (celdas.every((c) => /^:?-{2,}:?$/.test(c))) continue;
@@ -15,12 +15,15 @@ const dibujar = (texto) => {
     }
     tabla = null; if (/^- /.test(t)) { if (!lista) { lista = el("ul"); r.push(lista); } lista.append(letras(el("li"), t.slice(2))); continue; }
     lista = null; if (!t) continue;
-    if (/^\[firma\]/i.test(t)) {
-      const d = el("div", "firmas"); r.push(d);
-      for (const g of t.slice(7).split("|")) { const c = el("div"); g.replaceAll("**", "").split(" / ").forEach((x, i) => { const p = el("p", i ? "" : "firmante"); p.textContent = x.trim() || "\u00a0"; c.append(p); }); d.append(c); }
-      continue;
+    const m = t.match(/^\[(firma|membrete|portada|dato)\]\s*(.*)$/i);
+    if (m) {
+      const que = m[1].toLowerCase(), d = el("div", { firma: "firmas" }[que] || que), dice = m[2].replaceAll("**", ""), renglon = (x) => { const p = el("p"); p.textContent = x.trim() || "\u00a0"; return p; };
+      if (que === "firma") d.append(...dice.split("|").map((g) => { const x = el("div"); x.append(...g.split(" / ").map(renglon)); return x; }));
+      else if (que === "dato") { const k = dice.indexOf(":"); d.append(renglon(k < 0 ? dice : dice.slice(0, k + 1)), renglon(k < 0 ? "" : dice.slice(k + 1))); }
+      else d.append(...dice.split("|").filter((x) => x.trim()).map(renglon));
+      r.push(d); continue;
     }
-    r.push(/^## /.test(t) ? letras(el("h2"), t.slice(3)) : /^# /.test(t) ? letras(el("h1"), t.slice(2)) : /^\^ /.test(t) ? letras(el("p", "centro"), t.slice(2)) : /^> /.test(t) ? letras(el("p", "derecha"), t.slice(2)) : letras(el("p", t.length > 90 ? "largo" : ""), t));
+    r.push(/^## /.test(t) ? letras(el("h2"), t.slice(3)) : /^# /.test(t) ? letras(el("h1"), t.slice(2)) : /^\^ /.test(t) ? letras(el("p", "centro"), t.slice(2)) : /^> /.test(t) ? letras(el("p", "derecha"), t.slice(2)) : letras(el("p", t.length > 90 ? "largo" : /^[^#^>|[-]/.test((todos[n + 1] || "").trim()) ? "pegado" : ""), t));
   }
   return r;
 };
@@ -30,18 +33,20 @@ const escribir = () => {
   const linea = (n, marca = "") => dentro(n).trim().split("\n").map((t) => t.trim()).filter(Boolean).map((t) => marca + (/^#/.test(marca) ? t.replaceAll("**", "") : t)).join("\n");
   return [...papel.childNodes].map((n) => (n.nodeType === 3 ? n.data.trim() : n.nodeName === "TABLE" ? [...n.rows].map((x) => `| ${[...x.cells].map((c) => dentro(c).trim().replaceAll("\n", " ")).join(" | ")} |`).join("\n")
     : n.nodeName === "UL" || n.nodeName === "OL" ? [...n.children].map((x) => linea(x, "- ")).join("\n")
+    : n.classList?.contains("dato") ? `[dato] ${n.children[0]?.textContent.replace(/:\s*$/, "").trim() || ""}: ${[...n.children].slice(1).map((x) => x.textContent.trim()).join(" ")}`
+    : n.classList?.contains("membrete") || n.classList?.contains("portada") ? `[${n.classList[0]}] ` + [...n.children].map((x) => x.textContent.trim()).filter(Boolean).join(" | ")
     : n.classList?.contains("firmas") ? "[firma] " + [...n.children].map((c) => [...c.children].map((p) => p.textContent.trim()).filter(Boolean).join(" / ")).join(" | ")
-    : linea(n, { H1: "# ", H2: "## " }[n.nodeName] || (n.classList?.contains("centro") ? "^ " : n.classList?.contains("derecha") ? "> " : "")))).filter(Boolean).join("\n\n");
+    : linea(n, { H1: "# ", H2: "## " }[n.nodeName] || (n.classList?.contains("centro") ? "^ " : n.classList?.contains("derecha") ? "> " : "")) + (n.classList?.contains("pegado") && n.textContent.trim() ? "\u0001" : ""))).filter(Boolean).join("\n\n").replaceAll("\u0001\n\n", "\n").replaceAll("\u0001", "");
 };
 const lleno = () => !!papel.textContent.trim();
 
 // -- el estilo: se ve igual que como sale impreso --
 const medida = () => { const m = PAPEL[como.papel]; return como.acostada ? [m[1], m[0]] : m; };
-const vestir = (x) => { for (const [k, v] of [["letra", `"${como.letra}", Arial, sans-serif`], ["tam", `${como.tamano}pt`], ["titulo", `${como.titulo}pt`], ["inter", como.interlineado], ["tinta", como.color]]) x.style.setProperty(`--d-${k}`, v); };
+const vestir = (x) => { const [, h] = medida(); x.classList.toggle("con-bandas", como.bandas); x.classList.toggle("subrayado", como.subrayado); for (const [k, v] of [["alto", `${h - 2 * como.margen - .1}cm`], ["letra", `"${como.letra}", Arial, sans-serif`], ["tam", `${como.tamano}pt`], ["titulo", `${como.titulo}pt`], ["inter", como.interlineado], ["tinta", como.color]]) x.style.setProperty(`--d-${k}`, v); };
 const ajustar = () => {
   const [w, h] = medida(); vestir(papel); papel.style.zoom = 1; Object.assign(papel.style, { width: `${w}cm`, minHeight: `${h}cm`, padding: `${como.margen}cm` });
   papel.style.zoom = Math.min(1, $("mesa-papel").clientWidth / papel.offsetWidth);
-  const u = papel.lastElementChild, r = papel.getBoundingClientRect(), n = u ? Math.max(1, Math.ceil((u.getBoundingClientRect().bottom - r.top) / r.width * w / (h - como.margen) - .02)) : 1;
+  const u = papel.lastElementChild, r = papel.getBoundingClientRect(), n = u ? Math.max(1, Math.ceil(((u.getBoundingClientRect().bottom - r.top) / r.width * w - como.margen) / (h - 2 * como.margen) - .02)) : 1;
   $("cuantas").textContent = lleno() ? `${n} ${n === 1 ? "hoja" : "hojas"} ${{ a4: "A4" }[como.papel] || como.papel}` : ""; campos.letra.value = como.letra; campos.papel.value = como.papel; campos.tamano.value = como.tamano;
 };
 new ResizeObserver(ajustar).observe($("mesa-papel"));
@@ -54,7 +59,7 @@ const guardar = () => { hechos[modo] = { ...hechos[modo], texto: escribir(), com
 const poner = (texto, estilo, nuevo = true) => {
   if (nuevo && lleno()) antes.push([escribir(), como]); como = { ...BASICO, ...estilo }; papel.replaceChildren(...dibujar(texto)); ajustar(); $("deshacer").hidden = !antes.length; guardar();
 };
-const ojo = () => { const o = hechos[modo]?.ojo || []; $("ojo").hidden = !lleno(); $("ojo").replaceChildren(...(o.length ? [Object.assign(el("b"), { textContent: "Revisá esto con el cliente" }), ...o.map((t) => Object.assign(el("p"), { textContent: t }))] : [Object.assign(el("p"), { textContent: "Comparalo con la foto: nombres, números y fechas." })])); };
+const ojo = () => { const o = hechos[modo]?.ojo || []; $("ojo").hidden = !lleno(); $("ojo").replaceChildren(...(o.length ? [Object.assign(el("b"), { textContent: "Confirmá con el cliente" }), ...o.map((t) => Object.assign(el("p"), { textContent: t }))] : [Object.assign(el("p"), { textContent: "Comparalo con la foto: nombres, números y fechas." })])); };
 
 const jpeg = async (archivo) => {
   const i = await createImageBitmap(archivo), e = Math.min(1, (fotos.length > 2 ? 1300 : 1600) / Math.max(i.width, i.height)), c = Object.assign(el("canvas"), { width: Math.round(i.width * e), height: Math.round(i.height * e) }), x = c.getContext("2d");
@@ -71,7 +76,7 @@ const leer = async () => {
   try {
     let r; if (de === "orden") { estado("Armando el documento…"); r = await pedir("documento", [["dicho", dicho], ...(await Promise.all(fotos.map(jpeg))).map((b) => ["foto", b])]); }
     else { r = { texto: "" }; for (const [i, a] of fotos.entries()) { estado(`Copiando${fotos.length > 1 ? ` ${i + 1} de ${fotos.length}` : ""}…`); r.texto += `${(await pedir("transcribir", [["foto", await jpeg(a)]])).texto}\n\n`; if (mio !== turno) return; } }
-    if (mio !== turno) return; hechos[de] = { ojo: r.ojo || [] }; poner(r.texto, como); ojo();
+    if (mio !== turno) return; hechos[de] = { ojo: r.ojo || [] }; if (r.copia) hechos.copia = { texto: r.copia, como: { ...BASICO, papel: como.papel, subrayado: false } }; poner(r.texto, r.estilo ? { ...r.estilo, papel: como.papel } : como); ojo();
   } catch (e) { if (mio === turno) decir(e.message || "Esa foto no se pudo leer."); } finally { if (mio === turno) estado(""); }
 };
 const ver = (archivos) => $("fotos").append(...archivos.map((a) => Object.assign(new Image(), { alt: "La foto que se está copiando", src: URL.createObjectURL(a) })));

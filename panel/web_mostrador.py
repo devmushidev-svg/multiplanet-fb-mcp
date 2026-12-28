@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -98,7 +99,7 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ia: IA, chats: Chats | None = None
             elif que == "pedido":
                 r = {"pedido": await ia.pedido(str(form.get("texto", "")))}
             elif que == "transcribir":
-                r = {"texto": await ia.transcribir(foto)}
+                r = {"texto": re.sub(r" ?~~.+?~~", "", await ia.transcribir(foto))}
             elif que == "documento":
                 r = await ia.documento(fotos, str(form.get("dicho", "")))
             elif que == "cambiar":

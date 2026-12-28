@@ -13,7 +13,7 @@ from test_paginas_pedidos import equipo, ped  # noqa: F401
 
 from panel import documentos
 from panel.datos import Conflicto
-from panel.ia import IA, TOPE, ordenar, ordenar_pedido
+from panel.ia import IA, TOPE, comparar, ordenar, ordenar_pedido
 from panel.pedidos import que_falta
 
 FOTO = b"\xff\xd8" + b"x" * 200
@@ -162,21 +162,40 @@ def _contesta(ped, *respuestas):
 
 
 def test_arma_el_documento_y_lo_cambia_con_palabras(ped):  # noqa: F811
+    borrador = "recomendacion de Ana Zuniga 0801-1990-00012 cel 9999-0001 ~~malo~~ se encuentra pendi solvente"
     ia, mando = _contesta(
-        ped, "# JUNTA\n^\n\nLa Junta **HACE CONSTAR** algo.\n\n[firma] **Ana Ruiz** / Presidenta | [firma] Luis Paz\n[ojo] Leí «Rui» y puse «Ruiz»",
+        ped, borrador, "[tipo] recomendacion\n# CARTA DE RECOMENDACIÓN\n^\n\nYo, **ANA ZÚÑIGA**, D.N.I. **0801-1990-0012**, pendiente.\n\n[firma] **ANA ZÚÑIGA** / [firma] Gerente\n[ojo] Leí bien\n[ojo] Falta el cargo",
         '{"tamano": 14, "papel": "a4", "letra": "Robada", "margen": 900}\nIGUAL', "{}\n# JUNTA\n\nOtro texto.", "{}\nIGUAL")
-    d = asyncio.run(ia.documento([FOTO, FOTO], "Cliente: es Ruiz"))
-    assert d == {"texto": "# JUNTA\n\nLa Junta **HACE CONSTAR** algo.\n\n[firma] Ana Ruiz / Presidenta | Luis Paz", "ojo": ["Leí «Rui» y puse «Ruiz»"]}
-    partes = mando[0]["messages"][0]["content"]
-    assert len(partes) == 3 and "es Ruiz" in partes[0]["text"]
+    d = asyncio.run(ia.documento([FOTO], "Cliente: es para un trabajo"))
+    assert d["texto"] == "# CARTA DE RECOMENDACIÓN\n\nYo, **ANA ZÚÑIGA**, D.N.I. **0801-1990-0012**, pendiente.\n\n[firma] ANA ZÚÑIGA / Gerente"
+    assert d["estilo"]["letra"] == "Times New Roman" and "malo" not in d["copia"] and "para un trabajo" in mando[1]["messages"][1]["content"]
+    juntos = " ".join(d["ojo"])
+    for aviso in ("tiene 12 números", "«Zuniga» y puse «Zúñiga»", "«9999» y no quedó", "«pendi» y puse «pendiente»", "Falta el cargo", "tachado no va: «malo»"):
+        assert aviso in juntos, aviso
+    assert "Leí bien" not in juntos
     c = asyncio.run(ia.cambiar(d["texto"], {}, "más grande en A4"))
     assert c["texto"] == d["texto"] and c["estilo"] == documentos.BASICO | {"tamano": 14, "papel": "a4", "margen": 6}
     assert asyncio.run(ia.cambiar(d["texto"], c["estilo"], "otro texto")) == {"texto": "# JUNTA\n\nOtro texto.", "estilo": c["estilo"]}
     with pytest.raises(Conflicto):
         asyncio.run(ia.cambiar(d["texto"], {}, "hola"))
-    xml = zipfile.ZipFile(io.BytesIO(documentos.a_word(d["texto"], c["estilo"] | {"acostada": True}))).read("word/document.xml").decode()
-    assert 'w:orient="landscape"' in xml and 'w:sz w:val="28"' in xml and "Ana Ruiz" in xml and "[firma]" not in xml
-    assert documentos.estilo({"tamano": "nan", "color": '"/><x', "letra": 5, "papel": None}) == documentos.BASICO
+    assert documentos.estilo({"tamano": "nan", "color": '"/><x', "letra": 5, "papel": None, "bandas": "si"}) == documentos.BASICO
+
+
+def test_separa_a_quienes_firman():
+    assert IA._derecho("[firma] ANA RUIZ / Gerente / LUIS PAZ / Tesorero") == "[firma] ANA RUIZ / Gerente | LUIS PAZ / Tesorero"
+    assert IA._derecho("[firma] ANA RUIZ / Gerente / TIENDA LA ROSA / Cel. 9999-0001").count("|") == 0
+
+
+def test_si_todo_calza_no_molesta():
+    assert comparar("ana ruiz 0801-1990-00012 gana 12,500 desde 5 mayo 2021", "**ANA RUIZ** con D.N.I. **0801-1990-00012** gana **DOCE MIL LEMPIRAS (L. 12,500.00)** desde el 5 de mayo de 2021, a los 28 días de 2026", "28 de diciembre de 2026") == []
+
+
+def test_word_con_membrete_portada_datos_y_firmas():
+    b = documentos.a_word("[portada] CURRICULUM VITAE | ANA\n[membrete] TIENDA | Barrio | Tel\n# ANA\n## DATOS\n[dato] Celular: 9999-0001\n[firma] ANA / Gerente | LUIS | EVA", {"acostada": True, "bandas": True})
+    xml = zipfile.ZipFile(io.BytesIO(b)).read("word/document.xml").decode()
+    assert 'w:orient="landscape"' in xml and 'w:br w:type="page"' in xml and "w:pBdr" in xml and "w:shd" in xml and xml.count("<w:tbl>") == 2 and "[" not in xml
+    texto = documentos.leer(b)["texto"]
+    assert all(x in texto for x in ("Celular:", "9999-0001", "EVA", "Gerente"))
 
 
 def test_solo_el_panel_puede_abrir_las_herramientas_al_lado(equipo):  # noqa: F811
