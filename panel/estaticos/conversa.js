@@ -28,11 +28,16 @@ if (rollo && chat) {
       const d = new FormData(f), dice = boton.querySelector("span"); d.set("llave", llave); boton.disabled = caja.readOnly = true; dice.textContent = "Enviando…"; malo.textContent = "";
       try {
         const r = await fetch(`${chat}/contestar`, { method: "POST", body: d }), x = await r.json().catch(() => ({ error: "La página venció. Actualizala; tu mensaje no salió." }));
-        if (r.ok) { caja.value = ""; archivo.value = ""; conArchivo(); crecer(); llave = nueva(); } else { malo.textContent = `${x.error} `; if (f.dataset.wa) malo.append(Object.assign(document.createElement("a"), { href: f.dataset.wa, target: "_blank", rel: "noopener noreferrer", textContent: "Abrir en WhatsApp" })); if (!x.repetir) llave = nueva(); }
+        if (r.ok) { saludo?.remove(); proponer([]); caja.value = ""; archivo.value = ""; conArchivo(); crecer(); llave = nueva(); } else { malo.textContent = `${x.error} `; if (f.dataset.wa) malo.append(Object.assign(document.createElement("a"), { href: f.dataset.wa, target: "_blank", rel: "noopener noreferrer", textContent: "Abrir en WhatsApp" })); if (!x.repetir) llave = nueva(); }
       } catch { malo.textContent = "Se cortó el internet. Tocá «Enviar» otra vez: si ya había salido, no se repite."; }
       boton.disabled = caja.readOnly = false; dice.textContent = "Enviar"; caja.focus(); alDia();
     });
-    // «Preguntarle»: la pregunta cae en la caja, y la persona la revisa y la manda
-    document.addEventListener("click", (e) => { const a = e.target.closest("#t-falta a.wa"); if (!a) return; e.preventDefault(); caja.value = document.querySelector("#t-falta p").textContent; llave = nueva(); crecer(); caja.focus(); caja.scrollIntoView({ block: "center" }); });
+    // respuestas para tocar: las que propone la IA según lo que dijo el cliente; mientras tanto, el saludo
+    const rapidas = f.querySelector(".rapidas"), saludo = document.getElementById("saludo"), ideas = Object.assign(document.createElement("div"), { className: "ideas" }); rapidas.prepend(ideas); let espera = true;
+    const proponer = (l) => { ideas.replaceChildren(...(espera ? l : []).map((t) => { const b = Object.assign(document.createElement("button"), { type: "button", textContent: t }); b.dataset.pone = t; return b; })); if (saludo) saludo.hidden = ideas.childElementCount > 0; };
+    document.addEventListener("chat:pensando", () => { if (espera) ideas.replaceChildren(Object.assign(document.createElement("small"), { textContent: "Pensando qué contestarle…" })); });
+    document.addEventListener("chat:respuestas", (e) => proponer(e.detail)); document.addEventListener("chat:nuevo", (e) => { espera = e.detail.espera; if (!espera) proponer([]); });
+    // un toque pone la respuesta en la caja; se revisa y se manda con Enviar
+    rapidas.addEventListener("click", (e) => { const b = e.target.closest("[data-pone]"); if (!b) return; caja.value = b.dataset.pone; llave = nueva(); crecer(); caja.focus(); caja.setSelectionRange(caja.value.length, caja.value.length); });
   }
 }

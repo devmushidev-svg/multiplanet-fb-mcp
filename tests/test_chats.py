@@ -25,6 +25,7 @@ from panel.chats import Chats, es_despedida, tapar
 from panel.datos import Conflicto
 from panel.escucha import CAMINO, Escucha
 from panel.paso import CAMINO as DE_PASO, Paso
+from panel.vistas_chats import saludo
 from panel.waia import Falla, Waia
 from test_agentes import caminos, llamar  # noqa: F401
 from test_paginas_pedidos import equipo, ped  # noqa: F401
@@ -522,9 +523,9 @@ def test_lee_la_conversacion_reciente_y_no_vuelve_a_preguntar(web, vivos, monkey
     assert t["lineas"] == ["Cliente: me imprime esto", "Cliente: 10 por 15", "Cliente: mi cuenta es [número tapado]"] and t["del_cliente"]
     veces = []
 
-    async def pedido(self, dicho):
+    async def pedido(self, dicho, *_):
         veces.append(dicho)
-        return {"accion": "imprimir", "detalle": "Foto <b>de</b> 10 x 15", "tipo": "impresion", "datos": {}}
+        return {"accion": "imprimir", "detalle": "Foto <b>de</b> 10 x 15", "tipo": "impresion", "datos": {}, "respuestas": ["Con gusto 😊"]}
     monkeypatch.setattr(IA, "pedido", pedido)
     for _ in range(2):
         r = web.enviar(f"/panel/chats/{id}/leer")
@@ -670,7 +671,9 @@ def test_la_caja_y_la_pagina_al_dia(web, vivos):
     assert 'id="contestar"' not in web.get(f"/panel/chats/{id}").text
     assert web.enviar(f"/panel/chats/{id}/contestar", texto="Hola", llave=CLAVE).status_code == 409
     vivos.ajustar(llave="wc_live_inventada")
-    assert 'id="contestar"' in web.get(f"/panel/chats/{id}").text
+    html = web.get(f"/panel/chats/{id}").text
+    assert 'id="contestar"' in html and "Multiplanet 😊 ¿En qué podemos ayudarle?" in html and "Pedir los datos para imprimir" in html
+    assert [saludo(x).split(",")[0] for x in (8, 11, 12, 17, 18, 2)] == ["Buenos días", "Buenos días", "Buenas tardes", "Buenas tardes", "Buenas noches", "Buenas noches"]
     d = web.get(f"/panel/chats/{id}/nuevos").json()
     assert "Hola &lt;b&gt;" in d["html"] and "html" not in web.get(f"/panel/chats/{id}/nuevos?h={d['huella']}").json()
     assert web.post(f"/panel/chats/{id}/contestar").status_code == 403

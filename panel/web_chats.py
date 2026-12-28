@@ -62,10 +62,11 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
     async def chat_leer(request: Request, sesion, form):
         """Qué hay que hacer según la conversación. Lo pide trabajo.js; si ya se leyó y no hay nada nuevo, contesta lo guardado."""
         id = request.path_params["id"]
-        t = chats.trabajo(chats.chat(id))
+        c = chats.chat(id)
+        t = chats.trabajo(c)
         try:
             if not (r := chats.leido(id, t["lineas"])):
-                r = await ia.pedido("\n".join(t["lineas"]))
+                r = await ia.pedido("\n".join(t["lineas"]), True, chats.saludado(c))
                 chats.guardar_leido(id, t["lineas"], r)
         except Conflicto as e:
             return JSONResponse({"error": str(e)}, 409)
@@ -91,7 +92,7 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
         if request.query_params.get("h") == huella:
             return JSONResponse({"huella": huella})
         t = chats.trabajo(c)
-        return JSONResponse({"huella": huella, "html": html, "dicho": t["dicho"], "fotos": [f"/panel/chats/foto/{s}" for s in t["fotos"]], "del_cliente": sum(not m["mio"] for m in c["mensajes"])})
+        return JSONResponse({"huella": huella, "html": html, "dicho": t["dicho"], "fotos": [f"/panel/chats/foto/{s}" for s in t["fotos"]], "espera": bool(c["mensajes"]) and not c["mensajes"][-1]["mio"], "del_cliente": sum(not m["mio"] for m in c["mensajes"])})
 
     @ruta("/panel/chats/documento/{id:int}", ["GET"])
     async def chat_documento(request, sesion):

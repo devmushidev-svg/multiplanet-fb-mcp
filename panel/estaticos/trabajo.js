@@ -24,9 +24,9 @@ if (t) {
     $("t-otras").hidden = !abierta || abierta === "pdf" || con === escogidas();
     $("t-datos").hidden = accion !== "topper";
     for (const [id, v] of [["t-nombre", lee?.datos?.nombre], ["t-edad", lee?.datos?.edad]]) if (v && !$(id).value) $(id).value = v;
-    const falta = $("t-falta"), pregunta = lee?.preguntar || ""; falta.hidden = !pregunta || !t.dataset.telefono;
+    const falta = $("t-falta"), pregunta = lee?.preguntar || ""; falta.hidden = !pregunta || !t.dataset.telefono || !!$("contestar"); // con la caja del chat, la pregunta ya sale ahí
     if (pregunta) { falta.querySelector("p").textContent = pregunta; falta.querySelector("a").href = `https://wa.me/${t.dataset.telefono}?text=${encodeURIComponent(pregunta)}`; }
-    $("t-guardar").hidden = !lee?.tipo;
+    $("t-guardar").hidden = !lee?.tipo; document.dispatchEvent(new CustomEvent("chat:respuestas", { detail: lee?.respuestas || [] }));
   };
 
   // cada opción se abre aquí mismo, al lado, con las fotos escogidas y lo que pidió ya puestos
@@ -62,7 +62,7 @@ if (t) {
 
   const leer = async () => {
     if (!t.dataset.leer || (dice && dicho.trim().length < 6)) return mostrar();
-    t.dataset.leyendo = "1"; $("pidio").className = "tenue leyendo"; $("pidio").textContent = "Leyendo lo que pidió…"; const de = dicho;
+    t.dataset.leyendo = "1"; $("pidio").className = "tenue leyendo"; $("pidio").textContent = "Leyendo lo que pidió…"; document.dispatchEvent(new CustomEvent("chat:pensando")); const de = dicho;
     try {
       const f = new FormData(); f.set("csrf", t.dataset.csrf); f.set("que", "pedido"); f.set("texto", dicho);
       const x = await fetch(t.dataset.leer, { method: "POST", body: dice ? f : new URLSearchParams({ csrf: t.dataset.csrf }) }), d = await x.json(); if (x.ok && de === dicho) lee = d.pedido;

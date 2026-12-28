@@ -321,6 +321,11 @@ class Chats(Base):
         hasta = desde_iso(ultimo) + VENTANA if ultimo else None
         return hasta if hasta and hasta > self.reloj() and self.ajuste("llave") else None
 
+    def saludado(self, c: dict) -> bool:
+        """Si hoy ya se le escribió algo a este cliente."""
+        hoy = self.reloj().astimezone(self.tz).date()
+        return any(m["mio"] and desde_iso(m["cuando"]).astimezone(self.tz).date() == hoy for m in c["mensajes"])
+
     def apartar_salida(self, chat: int, clave: str, texto: str) -> dict:
         """Anota lo que se va a mandar, antes de mandarlo. Con la misma `clave` devuelve lo ya anotado."""
         with self.tx() as cx:
@@ -463,7 +468,8 @@ class Chats(Base):
     def leido(self, chat: int, lineas: list[str]) -> dict | None:
         with self._conexion() as cx:
             f = cx.execute("SELECT datos FROM leidos WHERE chat_id=? AND huella=?", (chat, _huella(lineas))).fetchone()
-        return json.loads(f["datos"]) if f else None
+        d = json.loads(f["datos"]) if f else None
+        return d if d and "respuestas" in d else None
 
     def guardar_leido(self, chat: int, lineas: list[str], datos: dict) -> None:
         with self.tx() as cx:

@@ -13,7 +13,7 @@ from test_paginas_pedidos import equipo, ped  # noqa: F401
 
 from panel import documentos
 from panel.datos import Conflicto
-from panel.ia import IA, TOPE, comparar, ordenar, ordenar_pedido
+from panel.ia import IA, TOPE, comparar, ordenar, ordenar_pedido, ordenar_respuestas
 from panel.pedidos import que_falta
 
 FOTO = b"\xff\xd8" + b"x" * 200
@@ -208,3 +208,24 @@ def test_solo_el_panel_puede_abrir_las_herramientas_al_lado(equipo):  # noqa: F8
 def test_el_enlace_para_buscar_la_foto_solo_en_el_panel_de_verdad(equipo):  # noqa: F811
     r = equipo.enviar("/panel/ia/hacer", que="enlace")
     assert r.status_code == 409 and "error" in r.json()
+
+
+def test_las_respuestas_no_prometen_nada():
+    dicho = "Cliente: necesito unas 24 fotos"
+    malas = ["Vale L 50 😊", "Son 300 lempiras", "Estará listo a las 4", "Ya está listo su pedido", "Le hacemos descuento", "Serían 36 fotos", "Vea www.ejemplo.com", "x", 7, None, "Hola {nombre}"]
+    assert ordenar_respuestas(malas, dicho) == [] and ordenar_respuestas("no es lista", dicho) == []
+    buenas = ["¡Claro! 😊 Puede enviarlas por este chat 📲", "¡Claro! Puede enviarlas por este chat", "Con gusto, ¿las 24 del mismo tamaño?"]
+    assert ordenar_respuestas(buenas, dicho) == [buenas[0], buenas[2]]  # la repetida se va
+    assert ordenar_respuestas(buenas + ["Mándeme las fotos", "¿De qué tamaño? 📸"], "Cliente: [mandó una foto]\n" + dicho) == [buenas[2], "¿De qué tamaño? 📸"]  # ya las mandó
+    assert ordenar_respuestas(["Abrimos a las 8"], dicho, "- Horario: Abrimos a las 8") == ["Abrimos a las 8"]  # lo que escribió la tienda sí se puede
+
+
+def test_pedido_trae_que_contestar(ped):  # noqa: F811
+    crudo = json.dumps({"accion": "", "respuestas": ["¡Hola! 😊 ¿En qué le ayudamos?"]}, ensure_ascii=False)
+    ia, mando = _contesta(ped, crudo, crudo, crudo)
+    assert asyncio.run(ia.pedido("Cliente: Hola", True, False))["respuestas"] == ["¡Hola! 😊 ¿En qué le ayudamos?"]
+    assert "TODAVÍA NO ha mandado" in mando[0]["messages"][0]["content"] and "empieza con «Bue" in mando[0]["messages"][0]["content"]
+    assert asyncio.run(ia.pedido("Cliente: [mandó una foto]\nTienda: ¿Cuántas?", True))["respuestas"] == []  # lo último lo dijo la tienda
+    assert "YA mandó" in mando[1]["messages"][0]["content"]
+    with pytest.raises(Conflicto):
+        asyncio.run(ia.pedido("Cliente: Hola"))

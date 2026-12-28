@@ -194,6 +194,10 @@ Primer renglón: JSON solo con lo que cambia del estilo, o {{}}.
 Después, el documento completo con el cambio; o solo la palabra IGUAL si el texto no cambia. El renglón [tipo] solo va cuando creás uno nuevo."""
 
 
+def saludar(hora: int) -> str:
+    return "Buenos días" if 4 <= hora < 12 else "Buenas tardes" if 12 <= hora < 18 else "Buenas noches"
+
+
 DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 
 
@@ -214,6 +218,41 @@ Contestá solo JSON:
 "por_pagina":"cuántas van en cada hoja, número o vacío","cuantas":"cuántas en total, número o vacío","medidas":"ancho x alto con números, como 10x15; varias separadas por espacio; o vacío","unidad":"cm o pulgadas","papel":"carta, oficio, legal, a4, tabloide o vacío",
 "preguntar":"si falta un dato para poder hacerlo, una sola pregunta corta, de usted, con todo lo que falta; vacío si ya se puede hacer o si la tienda ya lo preguntó y espera respuesta","varios":true si pide trabajos distintos que van aparte}}
 Para imprimir fotos hace falta saber la medida o cuántas van por hoja, y cuántas son; con solo el alto o solo el ancho basta. Para un topper con foto, solo el nombre y los años: el tema y los colores ya se ven en la foto, no los preguntés. El color, solo si lo dijo. Si solo mandó una foto o un documento y no dijo para qué, "accion" va vacía. Si pide varios trabajos distintos, sacá los datos del primero y poné "varios":true."""
+
+
+_CONTESTAR = """
+Además, en "respuestas" poné 3 mensajes que la tienda podría mandarle ahora mismo al cliente, listos para tocar y enviar. Si lo último lo escribió la tienda, o el cliente solo se despidió o agradeció y no espera nada, poné [].
+Cómo son: naturales y amables, de usted, cortos (una o dos frases; si pide varios datos, cada uno en su renglón), con 1 o 2 emojis que vengan al caso (😊 📲 🖨️ 📸 📄 🎂 🎨 💐 ✅ 🙏). Contestan justo lo último que dijo y, si falta un dato para hacer el trabajo, lo preguntan en ese mismo mensaje. Las 3 distintas: una completa, una más corta y una que ofrezca o pregunte otra cosa útil.
+{saludo}
+{mando}
+La tienda es Multiplanet, en Tocoa: impresiones y copias, fotos, stickers, toppers, invitaciones, currículums, constancias y otros documentos, papelería, globos y flores. 
+Nunca: precios, descuentos, cuentas de banco, a qué hora estará listo, que algo ya está listo, que hay existencia de algo, ni decir que ya se hizo, se recibió o se revisó algo. No repitás un número o una medida que el cliente no haya dicho. Si pregunta por eso, la respuesta es que ya se lo confirman: «Con gusto, permítame un momento y le confirmo 😊».
+{ejemplo}{propias}
+En el JSON agregá: "respuestas":["…","…","…"]"""
+_NO_PROMETER = re.compile(r"\bLps?\b|\bL\.? ?\d|lempira|descuento|gratis|a las \d|\d ?(?:am|pm|a\. ?m|p\. ?m)|ya est[aá](?:n)? list|en \d+ (?:min|hora|d[ií]a)|\d+ (?:minutos|horas)|https?:|www\.", re.I)
+
+
+_SIN_MANDAR = ("El cliente TODAVÍA NO ha mandado ninguna foto ni documento. Si lo que quiere sale de algo suyo (fotos, documentos, un diseño), lo primero de cada respuesta es decirle que puede enviarlo por este "
+               "chat; la medida y la cantidad se preguntan después, en el mismo mensaje.",
+               '\nEjemplo, si dice «Necesito unas fotos»: ["¡Claro que sí! 😊 Puede enviarlas por este chat 📲 y me dice de qué tamaño las necesita y cuántas.", "Con gusto 📸 Mándelas por aquí, por favor.", '
+               '"¡Con gusto! 😊 Envíenos las fotos por este medio. ¿Las quiere en papel fotográfico o bond? 🖨️"]')
+_YA_MANDO = ("El cliente YA mandó sus fotos o documentos. No le digás que los mande o los envíe: preguntá solo lo que falta para hacerlos.",
+             '\nEjemplo, si mandó fotos y dice «me las imprime»: ["¡Con gusto! 😊 ¿De qué tamaño las necesita y cuántas de cada una? 📸", "Claro que sí 🖨️ ¿De qué medida las quiere?", "¡Con gusto! ¿Las prefiere en papel fotográfico o bond? 😊"]')
+_PIDE_ENVIAR = re.compile(r"(?:env[ií]|m[aá]nd)\w*(?:las|los|la|lo)\b|puede (?:enviar|mandar)|(?:env[ií]e|mande|m[aá]nde|env[ií]en)(?:me|nos)?\b", re.I)
+
+
+def ordenar_respuestas(crudo, dicho: str, propias: str = "") -> list[str]:
+    """Las respuestas que propone la IA, sin precios, horas ni números que nadie dijo: eso lo pone una persona."""
+    sabidos, r, vistas, mando = set(re.findall(r"\d+", dicho + " " + propias)), [], set(), "Cliente: [mandó" in dicho
+    for x in crudo if isinstance(crudo, list) else []:
+        t = "\n".join(filter(None, (" ".join(y.split()) for y in x.splitlines()))) if isinstance(x, str) else ""
+        propia, letras = t and " ".join(t.split()) in propias, re.sub(r"\W+", "", t).lower()
+        if letras in vistas or mando and not propia and _PIDE_ENVIAR.search(t):
+            continue
+        vistas.add(letras)
+        if 3 < len(t) <= 700 and (propia or not _NO_PROMETER.search(t)) and set(re.findall(r"\d+", re.sub(r"^\d+[.)] ", "", t, flags=re.M))) <= sabidos and "{" not in t and t not in r:
+            r.append(t)
+    return r[:3]
 
 
 def ordenar_pedido(crudo: str, hoy: date) -> dict:
@@ -327,12 +366,26 @@ class IA:
     async def leer(self, foto: bytes) -> dict:
         return ordenar(await self._mirar(foto, _LEER, 1200))
 
-    async def pedido(self, dicho: str) -> dict:
+    async def pedido(self, dicho: str, contestar: bool = False, saludado: bool = True) -> dict:
+        """Qué pidió. Con `contestar`, también trae qué se le puede responder; `saludado`: si hoy ya se le escribió."""
         dicho, hoy = dicho.strip()[-6000:], self.p.local().date()
         if len(dicho) < 4:
             raise Conflicto("Todavía no hay nada que leer.")
-        r = ordenar_pedido(await self._preguntar([{"role": "system", "content": _pregunta_pedido(hoy)}, {"role": "user", "content": dicho}], 900), hoy)
-        if not r["accion"] and (not r["tipo"] or (r["tipo"] == "otro" and not r["detalle"])):
+        que, propias = _pregunta_pedido(hoy), ""
+        if contestar:
+            propias = "\n".join(f"- {x['titulo']}: {' '.join(x['texto'].split())}" for x in self.p.respuestas() if "{" not in x["texto"])[:2500]
+            mando, ejemplo = _YA_MANDO if "Cliente: [mandó" in dicho else _SIN_MANDAR
+            que += _CONTESTAR.format(mando=mando, ejemplo=ejemplo, saludo="Hoy ya se le saludó: no saludés otra vez." if saludado else f"Hoy todavía no se le ha contestado: la primera empieza con «{saludar(self.p.local().hour)}».",
+                                     propias=f"\nLo que la tienda ya tiene escrito, por si contesta justo eso (ahí sí podés copiar sus datos tal cual):\n{propias}" if propias else "")
+        crudo = await self._preguntar([{"role": "system", "content": que}, {"role": "user", "content": dicho}], 1300)
+        r = ordenar_pedido(crudo, hoy)
+        if contestar:
+            try:
+                lista = json.loads(crudo[crudo.index("{"):crudo.rindex("}") + 1]).get("respuestas")
+            except (ValueError, AttributeError):
+                lista = []
+            r["respuestas"] = ordenar_respuestas(lista, dicho, propias) if dicho.splitlines()[-1].startswith("Cliente:") else []
+        elif not r["accion"] and (not r["tipo"] or (r["tipo"] == "otro" and not r["detalle"])):
             raise Conflicto("No entendí qué pedido es. Llenalo a mano.")
         return r | {"cuando": {hoy.isoformat(): "hoy", (hoy + timedelta(days=1)).isoformat(): "manana"}.get(r["dia"], "otro" if r["dia"] else "")}
 

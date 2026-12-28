@@ -7,6 +7,7 @@ from datetime import timedelta
 from . import vistas_trabajo
 from .chats import AREAS, CLASES, NOMBRE_TIPO, TEMAS, Chats
 from .datos import desde_iso, hora_12
+from .ia import saludar
 from .html import Html, h
 from .marco import Marco, csrf, dibujo, icono, nota, oculto, vacio
 from .pedidos import TIPOS, mostrar_telefono
@@ -21,9 +22,14 @@ def _espera(minutos: float) -> str:
     return "1 día" if dias == 1 else f"{dias} días"
 
 
+def saludo(hora: int) -> str:
+    """Como saludan en la tienda, según la hora de aquí."""
+    return f"{saludar(hora)}, Multiplanet 😊 ¿En qué podemos ayudarle?"
+
+
 class VistasChats:
-    def __init__(self, chats: Chats, marco: Marco, con_agente: bool, lee_ia=lambda: False):
-        self.c, self.m, self.con_agente, self.lee_ia = chats, marco, con_agente, lee_ia
+    def __init__(self, chats: Chats, marco: Marco, con_agente: bool, lee_ia=lambda: False, respuestas=lambda: []):
+        self.c, self.m, self.con_agente, self.lee_ia, self.respuestas = chats, marco, con_agente, lee_ia, respuestas
 
     # -- piezas ----------------------------------------------------------------------------
 
@@ -186,7 +192,10 @@ class VistasChats:
     def _contestar(self, sesion, c: dict) -> Html:
         """La caja para contestar ahí mismo. WhatsApp la permite hasta 24 horas después del último mensaje del cliente."""
         if self.c.hasta_cuando(c):
-            return h("form", csrf(sesion), h("label", icono("mas"), h("span", "Mandar una foto o un documento", class_="oculto"), h("input", type="file", name="archivo", accept="image/*,.pdf,.docx,.xlsx,.pptx"), class_="adjuntar"),
+            hoy, saludado = self.c.reloj().astimezone(self.c.tz), self.c.saludado(c)
+            return h("form", csrf(sesion), h("div", not saludado and h("button", saludo(hoy.hour), type="button", id="saludo", data_pone=saludo(hoy.hour)),
+                                             h("div", (h("button", r["titulo"], type="button", data_pone=r["texto"]) for r in self.respuestas()), class_="guardadas"), class_="rapidas", role="group", aria_label="Respuestas para tocar"),
+                     h("label", icono("mas"), h("span", "Mandar una foto o un documento", class_="oculto"), h("input", type="file", name="archivo", accept="image/*,.pdf,.docx,.xlsx,.pptx"), class_="adjuntar"),
                      h("div", h("p", h("span"), h("button", "Quitar", type="button", class_="enlace"), class_="adjunto", hidden=True),
                        h("textarea", name="texto", rows=1, maxlength=4096, placeholder="Escribí tu respuesta", aria_label="Tu respuesta"), class_="escribir"),
                      h("button", icono("publicar"), h("span", "Enviar"), class_="principal"), h("p", class_="malo", role="alert"), id="contestar", data_wa=c["telefono"] and f"https://wa.me/{c['telefono']}" or None, data_ruta=f"/panel/chats/{c['id']}")
@@ -201,7 +210,7 @@ class VistasChats:
                  h("div", self.burbujas(c), class_="rollo", tabindex="0", role="region", aria_label="Mensajes"),
                  h("footer", self._contestar(sesion, c),
                    h("a", "Lo que pidió", href="#trabajo", class_="boton solo-celular"),
-                   espera and h("form", csrf(sesion), oculto(que="ya"), h("button", "Ya está"), method="post",
+                   espera and h("form", csrf(sesion), oculto(que="ya"), h("button", "No hace falta contestar", class_="enlace"), method="post",
                                 action=f"/panel/chats/{c['id']}", data_una_vez=True)), class_="conversa")
 
     def _papel(self, m: dict) -> Html:
