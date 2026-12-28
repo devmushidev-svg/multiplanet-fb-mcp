@@ -13,7 +13,7 @@ from .cola import ROLES
 
 CARPETA = Path(__file__).parent / "estaticos"
 LETRAS = ("pacifico", "lobster", "luckiest-guy", "great-vibes", "fredoka", "chewy")  # para los toppers; solo se bajan en esa pantalla
-_LUGAR = {"panel.css": "panel.css", "panel.js": "panel.js", "hoja.js": "hoja.js", "topper.js": "topper.js", "texto.js": "texto.js", "oficina.js": "oficina.js.gz", "logo.svg": "logo.svg", "geist.woff2": "fuentes/geist.woff2",
+_LUGAR = {"panel.css": "panel.css", "panel.js": "panel.js", "hoja.js": "hoja.js", "topper.js": "topper.js", "texto.js": "texto.js", "pedido.js": "pedido.js", "oficina.js": "oficina.js.gz", "logo.svg": "logo.svg", "geist.woff2": "fuentes/geist.woff2",
           **{f"{n}.woff2": f"fuentes/{n}.woff2" for n in LETRAS},
           **{f"{n}.webp": f"dibujos/{n}.webp" for n in (*ROLES, "oficina-dia", "oficina-noche")}}
 _TIPO = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2", ".webp": "image/webp",

@@ -66,7 +66,7 @@ if (caja) {
   const poner = () => {
     const f = puestas(), n = f.length; caja.hidden = !n; caja.querySelector("b").textContent = n === 1 ? "1 foto escogida" : `${n} fotos escogidas`;
     for (const a of caja.querySelectorAll("[data-a]")) {
-      const pedido = a.dataset.a.includes("?"), q = new URLSearchParams(f.map((x) => ["foto", pedido ? x.split("/").pop() : x])); a.href = a.dataset.a + (pedido ? "&" : "#") + q; a.hidden = a.dataset.a.endsWith("topper") && n > 1;
+      const pedido = a.dataset.a.includes("?"), q = new URLSearchParams(f.map((x) => ["foto", pedido ? x.split("/").pop() : x])); a.href = a.dataset.a + (pedido ? "&" : "#") + q + (pedido ? "#llenar" : ""); a.hidden = a.dataset.a.endsWith("topper") && n > 1;
     }
     for (const t of document.querySelectorAll(".todas")) t.textContent = [...t.closest("li").querySelectorAll(".escoge")].every((x) => x.checked) ? "Quitar todas" : `Escoger las ${t.closest("li").querySelectorAll(".escoge").length}`;
   };

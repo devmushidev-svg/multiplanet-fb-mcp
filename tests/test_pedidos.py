@@ -59,12 +59,15 @@ def test_se_puede_anotar_incompleto_y_dice_que_preguntar(ped):
     id = ped.crear({"tipo": "topper", "cliente": "Ana Inventada", "enlace": "https://pin.example/abc"}, "mario", LLAVE(1))
     p = ped.pedido(id)
     cortos = [n for n, _ in p["falta"]]
-    assert cortos == ["Nombre que lleva", "Edad o número", "Tema", "Colores", "Tamaño del pastel", "Cantidad",
-                      "Qué le gusta de la foto", "Para cuándo", "Cómo se entrega"]
+    # el tema y los colores ya se ven en la foto del topper: no se preguntan
+    assert cortos == ["Nombre que lleva", "Edad o número", "Tamaño del pastel", "Cantidad", "Para cuándo", "Cómo se entrega"]
     texto = mod.mensaje_falta(p)
-    assert texto.startswith("Hola Ana, para tu topper me falta saber:\n1. ¿Qué nombre lleva?") and "9. " in texto
+    assert texto.startswith("Hola Ana, para tu topper me falta saber:\n1. ¿Qué nombre lleva?") and "6. " in texto
     # Solo el dueño sabe el precio: nunca se le pregunta al cliente.
     assert "precio" not in texto.lower()
+    # en un regalo con foto sí hace falta saber si lo quiere igual
+    otro = ped.pedido(ped.crear({"tipo": "detalle", "cliente": "Ana Inventada", "enlace": "https://pin.example/abc"}, "mario", LLAVE(2)))
+    assert {"Colores", "Qué le gusta de la foto"} <= set(dict(otro["falta"]))
 
 
 def test_no_empieza_a_medias_salvo_que_la_persona_decida(ped):
@@ -182,7 +185,7 @@ def test_fotos_y_limpieza(ped, reloj):
     ped.agregar_foto(a, datos, "referencia", "mario")
     ped.agregar_foto(a, datos, "referencia", "mario")
     ped.agregar_foto(b, datos, "diseno", "mario")
-    assert len(ped.pedido(a)["fotos"]) == 1 and "Qué le gusta de la foto" in dict(ped.pedido(a)["falta"])
+    assert len(ped.pedido(a)["fotos"]) == 1
     sha = ped.pedido(a)["fotos"][0]["sha"]
     ped.cancelar(a, 1, "mario", "")
     reloj.t += timedelta(days=61)

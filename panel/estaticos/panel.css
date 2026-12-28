@@ -507,6 +507,8 @@ meter::-moz-meter-bar { border-radius: 2px; background: var(--marino); }
 
 .fotos-texto { display: grid; gap: .75rem; } .fotos-texto img { width: 100%; border: 1px solid var(--linea); border-radius: 6px; } #texto textarea { min-height: 24rem; line-height: 1.55; } .texto-impreso p { margin: 0; font: 12pt/1.5 Arial, sans-serif; white-space: pre-wrap; } .texto-impreso .titulo-impreso { font-weight: 700; text-align: center; }
 
+.llenar { align-items: center; } .llenar p:not(:empty) { flex: 1 0 100%; } .llenar .ojo { color: var(--naranja-hondo); }
+
 /* respuestas listas */
 .respuestas { display: grid; gap: 1.25rem 2.5rem; align-items: start; } .respuesta { padding-top: .875rem; border-top: 1.5px solid var(--tinta); }
 .huecos { flex-wrap: wrap; gap: .75rem; margin-top: .5rem; } .huecos label { flex: 1 1 8rem; } .respuesta .enlace { color: var(--rojo); } .respuesta summary { width: fit-content; gap: .75rem; color: var(--azul); font-weight: 500; }

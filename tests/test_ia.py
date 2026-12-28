@@ -5,6 +5,7 @@ import base64
 import io
 import json
 import zipfile
+from datetime import date
 
 import httpx
 import pytest
@@ -12,7 +13,8 @@ from test_paginas_pedidos import equipo, ped  # noqa: F401
 
 from panel import documentos
 from panel.datos import Conflicto
-from panel.ia import IA, TOPE, ordenar
+from panel.ia import IA, TOPE, ordenar, ordenar_pedido
+from panel.pedidos import que_falta
 
 FOTO = b"\xff\xd8" + b"x" * 200
 IMAGEN = base64.b64encode(b"\xff\xd8" + b"i" * 300).decode()
@@ -116,3 +118,32 @@ def test_las_pantallas_nuevas(equipo, ped):  # noqa: F811
     assert "blob: https:;" in html.headers["content-security-policy"] and "secreta" not in html.text and "AIza" not in html.text
     assert "https:;" not in equipo.get("/panel/mostrador").headers["content-security-policy"]
     ped.ajustar(ia_cuenta="", ia_llave="", vision_llave="")
+
+
+def test_ordenar_pedido_solo_deja_lo_que_cuadra():
+    hoy = date(2026, 12, 28)
+    r = ordenar_pedido('{"tipo":"impresion","detalle":"2 copias","dia":"2026-12-29","hora":"16:00","entrega":"retira","varios":true,"datos":'
+                       '{"copias":2,"paginas":"muchas","color":"color","tamano":"A3","inventado":"x","caras":true}}', hoy)
+    assert r["datos"] == {"copias": "2", "color": "Color"} and r["dia"] == "2026-12-29" and r["hora"] == "16:00" and r["varios"] and r["entrega"] == "retira"
+    r = ordenar_pedido('{"tipo":"topper","dia":"2020-01-01","hora":"25:00","entrega":["x"],"datos":[1],"detalle":7}', hoy)
+    assert r["tipo"] == "topper" and not any(r[k] for k in ("dia", "hora", "entrega", "datos", "detalle", "varios", "direccion"))
+    for malo in ("", "x", "[]", '{"tipo":["impresion"]}', '{"tipo":"borrar"}'):
+        assert ordenar_pedido(malo, hoy)["tipo"] == ""
+
+
+def test_el_pedido_se_llena_con_lo_que_escribio(equipo, ped):  # noqa: F811
+    ia, vistos = falsa(ped, lambda r: bien({"choices": [{"message": {"content": '{"tipo":"topper","detalle":"Topper","datos":{"nombre":"Valentina","edad":"6"}}'}}]}))
+    ped.ajustar(ia_cuenta=CUENTA, ia_llave=LLAVE)
+    r = asyncio.run(ia.pedido("Uno así pero que diga Valentina, 6"))
+    assert r["datos"] == {"nombre": "Valentina", "edad": "6"} and r["cuando"] == "" and "acabado [Suelto" in json.loads(vistos[0].read())["messages"][0]["content"]
+    with pytest.raises(Conflicto):
+        asyncio.run(ia.pedido(" "))
+    assert 'id="llenar"' in equipo.get("/panel/pedidos/nuevo").text
+    ped.ajustar(ia_cuenta="", ia_llave="")
+    assert 'id="llenar"' not in equipo.get("/panel/pedidos/nuevo").text  # sin IA se llena a mano, como siempre
+
+
+def test_un_topper_con_foto_no_pregunta_lo_que_se_ve(ped):  # noqa: F811
+    base = {"tipo": "topper", "estado": "nuevo", "datos": {}, "detalle": "", "enlace": "", "gusta": "", "dia": "", "hora": "", "entrega": "", "direccion": ""}
+    sin, con = ({n for n, _ in que_falta(base | {"fotos": f})} for f in ([], [{"clase": "referencia"}]))
+    assert sin - con == {"Tema", "Colores"} and "Nombre que lleva" in con and "Qué le gusta de la foto" not in con

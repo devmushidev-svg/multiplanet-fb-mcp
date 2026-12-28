@@ -607,10 +607,12 @@ def que_falta(p: dict) -> list[tuple[str, str]]:
     """(nombre corto, pregunta para el cliente) de cada dato que falta. El precio no se le pregunta."""
     if p["estado"] == "listo":  # ya está hecho: lo único que todavía estorba es no saber a dónde llevarlo
         return [("Dirección", "¿A qué dirección te lo llevamos?")] if p["entrega"] == "envio" and not p["direccion"] else []
-    falta = [(c.nombre, c.pregunta) for c in TIPOS[p["tipo"]][2] if c.exigido and not p["datos"].get(c.clave)]
+    con_foto = bool(p["enlace"]) or any(f["clase"] == "referencia" for f in p["fotos"])
+    se_ve = ("tema", "colores") if p["tipo"] == "topper" and con_foto else ()  # la foto del topper ya lo dice: se hace igual, con otro nombre
+    falta = [(c.nombre, c.pregunta) for c in TIPOS[p["tipo"]][2] if c.exigido and c.clave not in se_ve and not p["datos"].get(c.clave)]
     if p["tipo"] == "otro" and not p["detalle"]:
         falta.insert(0, ("Qué necesita", "¿Qué necesitás exactamente?"))
-    if (p["enlace"] or any(f["clase"] == "referencia" for f in p["fotos"])) and not p["gusta"]:
+    if con_foto and p["tipo"] != "topper" and not p["gusta"]:
         falta.append(("Qué le gusta de la foto", "¿Qué es lo que más te gusta de la foto? ¿Lo querés igual o parecido?"))
     if not p["dia"]:
         falta.append(("Para cuándo", "¿Para qué día y a qué hora lo necesitás?"))

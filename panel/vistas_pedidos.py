@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from urllib.parse import quote
 
 from . import pedidos as reglas
+from .archivos import url
 from .datos import DIAS_LARGOS, MESES, hora_12
 from .html import Html, h
 from .marco import DIAS, Marco, csrf, dibujo, enlace_hoja, icono, nota, oculto, vacio
@@ -155,6 +156,7 @@ class VistasPedidos:
     def nuevo(self, sesion, v: dict, llave: str, aviso=None) -> Html:
         g = lambda k: str(v.get(k) or "")  # noqa: E731
         tipos = [(t, TIPOS[t][0]) for t in TIPOS]
+        con_ia = bool(self.p.ajuste("ia_cuenta") and self.p.ajuste("ia_llave"))
         return self.m.pagina(
             "pedidos", "Anotar pedido",
             h("form", csrf(sesion), h("input", type="hidden", name="llave", value=llave),
@@ -163,9 +165,12 @@ class VistasPedidos:
                   h("label", h("input", type="checkbox", name="foto_chat", value=s, checked=True),
                     h("span", h("img", src=f"/panel/chats/foto/{s}?m=1", alt=f"Foto {i} del chat"))) for i, s in enumerate(v["fotos_chat"], 1)),
                   class_="elegir-fotos")),
+              h("label", "¿Qué quiere?", h("textarea", g("detalle"), name="detalle", rows=4, maxlength=2000,
+                                           placeholder="Pegá aquí lo que escribió, o anotá lo que dice en el mostrador")),
+              con_ia and h("div", h("button", "Llenar el pedido con esto", type="button", id="llenar", class_="solo-js"),
+                           h("button", "Volver a lo que escribió", type="button", id="antes", class_="enlace", hidden=True),
+                           h("p", id="llenado", role="status", class_="tenue"), class_="botones llenar"),
               h("fieldset", h("legend", "¿Qué es?"), self._opciones("tipo", tipos, g("tipo"), True, True)),
-              h("label", "¿Qué quiere?", h("textarea", g("detalle"), name="detalle", rows=3, maxlength=2000,
-                                           placeholder="Pegá aquí lo que escribió")),
               h("div", h("label", "Nombre del cliente", h("input", name="cliente", value=g("cliente"), maxlength=80,
                                                           autocomplete="off")),
                 h("label", "WhatsApp", h("input", type="tel", name="telefono", value=g("telefono"), maxlength=30,
@@ -190,10 +195,10 @@ class VistasPedidos:
                 open=bool(aviso or g("precio")), class_="mas"),
               h("div", h("button", "Guardar pedido", class_="principal"),
                 h("p", "Si falta algo, te digo qué preguntarle.", class_="tenue"), class_="pie-form"),
-              method="post", enctype="multipart/form-data", action="/panel/pedidos/nuevo", class_="ficha pedido",
+              method="post", enctype="multipart/form-data", action="/panel/pedidos/nuevo", class_="ficha pedido", data_hoja=url("hoja.js"),
               data_una_vez=True),
             sesion=sesion, aviso=aviso, volver=f"/panel/chats/{v['chat']}" if v.get("fotos_chat") is not None else "/panel/pedidos",
-            clase="angosta")
+            clase="angosta", guiones=("pedido.js",) if con_ia else ())
 
     def editar(self, sesion, p: dict, aviso=None, precio: str | None = None) -> Html:
         g = lambda k: str(p.get(k) or "")  # noqa: E731

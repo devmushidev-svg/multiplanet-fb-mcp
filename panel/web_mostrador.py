@@ -69,7 +69,7 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ia: IA, chats: Chats | None = None
 
     @ruta("/panel/ia/hacer", ["POST"], equipo=True, maximo=MAX_FOTO + 100_000)
     async def ia_hacer(request: Request, sesion, form):
-        """Lo que pide topper.js. Contesta datos, no una página."""
+        """Lo que piden topper.js, texto.js y pedido.js. Contesta datos, no una página."""
         que, archivo = form.get("que"), form.get("foto")
         foto = await archivo.read() if hasattr(archivo, "read") else b""
         try:
@@ -79,6 +79,8 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ia: IA, chats: Chats | None = None
                 r = {"imagen": await ia.separar(foto, str(form.get("cual", "")))}
             elif que == "parecidas":
                 r = await ia.parecidas(foto)
+            elif que == "pedido":
+                r = {"pedido": await ia.pedido(str(form.get("texto", "")))}
             elif que == "transcribir":
                 r = {"texto": await ia.transcribir(foto)}
             elif que == "crear":

@@ -194,7 +194,8 @@ class VistasMostrador:
               h("form", csrf(sesion), oculto(que="sin-google"), h("button", "Quitar la llave de Google"), method="post", action="/panel/ia") if con_google else
               h("form", csrf(sesion), oculto(que="google"), h("label", "Llave de Google Cloud", h("input", type="password", name="llave", required=True, maxlength=100, autocomplete="off", placeholder="AIza…")),
                 h("button", "Guardar llave"), method="post", action="/panel/ia", class_="ficha", data_una_vez=True)),
-            h("section", h("h2", "Qué se manda"), h("p", "Solo la foto que alguien elija y toque «Sacar las figuras». Cloudflare dice que no la guarda ni entrena con ella. "
+            h("section", h("h2", "Qué se manda"), h("p", "La foto que alguien elija para sacar figuras o pasar a texto, y lo que escribió el cliente al anotar un pedido desde su chat. No van su "
+                                                        "nombre de contacto ni su teléfono. Cloudflare dice que no lo guarda ni entrena con eso. "
                                                         "No uses fotos donde salgan niños.")),
             sesion=sesion, aviso=aviso, clase="angosta", volver="/panel/ajustes")
 

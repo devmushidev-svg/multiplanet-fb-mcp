@@ -189,7 +189,7 @@ class VistasChats:
                      h("button", "Quitar", type="button", class_="enlace ninguna"), class_="botones"), class_="escogidas", hidden=True),
                  h("footer", c["telefono"] and h("a", "Contestar en WhatsApp", href=f"https://wa.me/{c['telefono']}", target="_blank",
                                                  rel="noopener noreferrer", class_="boton principal"),
-                   h("a", "Anotar pedido", href=f"/panel/pedidos/nuevo?chat={c['id']}", class_="boton"),
+                   h("a", "Anotar pedido", href=f"/panel/pedidos/nuevo?chat={c['id']}#llenar", class_="boton"),
                    espera and h("form", csrf(sesion), oculto(que="ya"), h("button", "Ya está"), method="post",
                                 action=f"/panel/chats/{c['id']}", data_una_vez=True)), class_="conversa")
 
@@ -375,6 +375,9 @@ class VistasChats:
         """Lo que ya se sabe, puesto en el formulario de pedidos. Una persona lo revisa y lo guarda."""
         v = {"cliente": chat["nombre"], "telefono": mostrar_telefono(chat["telefono"]) if chat["telefono"] else "", "chat": chat["id"],
              "fotos_chat": self.c.fotos_de(chat["id"], p["mensajes"] if p else [])}
+        if not p:  # lo que escribió el cliente desde el último día que habló, para no copiarlo a mano
+            suyos = [m for m in chat["mensajes"] if not m["mio"] and not m["borrado"] and m["texto"]]
+            v["detalle"] = "\n".join(m["texto"] for m in suyos[-12:] if desde_iso(suyos[-1]["cuando"]) - desde_iso(m["cuando"]) < timedelta(hours=12))[-1900:]
         if p:
             hoy = self.c.reloj().astimezone(self.c.tz).date()
             cuando = {hoy.isoformat(): "hoy", (hoy + timedelta(days=1)).isoformat(): "manana"}.get(p["dia"], "otro" if p["dia"] else "")
