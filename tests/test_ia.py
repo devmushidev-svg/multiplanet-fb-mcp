@@ -149,3 +149,38 @@ def test_un_topper_con_foto_no_pregunta_lo_que_se_ve(ped):  # noqa: F811
     base = {"tipo": "topper", "estado": "nuevo", "datos": {}, "detalle": "", "enlace": "", "gusta": "", "dia": "", "hora": "", "entrega": "", "direccion": ""}
     sin, con = ({n for n, _ in que_falta(base | {"fotos": f})} for f in ([], [{"clase": "referencia"}]))
     assert sin - con == {"Tema", "Colores"} and "Nombre que lleva" in con and "Qué le gusta de la foto" not in con
+
+
+def _contesta(ped, *respuestas):
+    cola, pedidos_ = list(respuestas), []
+
+    def r(peticion):
+        pedidos_.append(json.loads(peticion.content))
+        return httpx.Response(200, json={"success": True, "result": {"response": cola.pop(0)}})
+    ped.ajustar(ia_cuenta="a" * 32, ia_llave="x" * 40)
+    return IA(ped, httpx.MockTransport(r)), pedidos_
+
+
+def test_arma_el_documento_y_lo_cambia_con_palabras(ped):  # noqa: F811
+    ia, mando = _contesta(
+        ped, "# JUNTA\n^\n\nLa Junta **HACE CONSTAR** algo.\n\n[firma] **Ana Ruiz** / Presidenta | [firma] Luis Paz\n[ojo] Leí «Rui» y puse «Ruiz»",
+        '{"tamano": 14, "papel": "a4", "letra": "Robada", "margen": 900}\nIGUAL', "{}\n# JUNTA\n\nOtro texto.", "{}\nIGUAL")
+    d = asyncio.run(ia.documento([FOTO, FOTO], "Cliente: es Ruiz"))
+    assert d == {"texto": "# JUNTA\n\nLa Junta **HACE CONSTAR** algo.\n\n[firma] Ana Ruiz / Presidenta | Luis Paz", "ojo": ["Leí «Rui» y puse «Ruiz»"]}
+    partes = mando[0]["messages"][0]["content"]
+    assert len(partes) == 3 and "es Ruiz" in partes[0]["text"]
+    c = asyncio.run(ia.cambiar(d["texto"], {}, "más grande en A4"))
+    assert c["texto"] == d["texto"] and c["estilo"] == documentos.BASICO | {"tamano": 14, "papel": "a4", "margen": 6}
+    assert asyncio.run(ia.cambiar(d["texto"], c["estilo"], "otro texto")) == {"texto": "# JUNTA\n\nOtro texto.", "estilo": c["estilo"]}
+    with pytest.raises(Conflicto):
+        asyncio.run(ia.cambiar(d["texto"], {}, "hola"))
+    xml = zipfile.ZipFile(io.BytesIO(documentos.a_word(d["texto"], c["estilo"] | {"acostada": True}))).read("word/document.xml").decode()
+    assert 'w:orient="landscape"' in xml and 'w:sz w:val="28"' in xml and "Ana Ruiz" in xml and "[firma]" not in xml
+    assert documentos.estilo({"tamano": "nan", "color": '"/><x', "letra": 5, "papel": None}) == documentos.BASICO
+
+
+def test_solo_el_panel_puede_abrir_las_herramientas_al_lado(equipo):  # noqa: F811
+    for ruta in ("/panel/hoja", "/panel/topper", "/panel/texto"):
+        sola, junto = equipo.get(ruta), equipo.get(ruta + "?al-lado=1")
+        assert "frame-ancestors 'none'" in sola.headers["content-security-policy"] and sola.headers["x-frame-options"] == "DENY" and 'class="tabs"' in sola.text
+        assert "frame-ancestors 'self'" in junto.headers["content-security-policy"] and junto.headers["x-frame-options"] == "SAMEORIGIN" and 'class="tabs"' not in junto.text

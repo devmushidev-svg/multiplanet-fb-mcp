@@ -506,7 +506,7 @@ def test_las_fotos_seguidas_salen_juntas_y_se_escogen(web, vivos):
     foto("h1", 27, caption="Esta con texto va sola")
     id = vivos.recientes()[0]["id"]
     html = web.get(f"/panel/chats/{id}").text
-    assert html.count('class="album suyo"') == 1 and "Escoger las 3" in html and "Transcribir" in html
+    assert html.count('class="album suyo"') == 1 and "Escoger las 3" in html and "Documento" in html
     una, ajena = hashlib.sha256(b"g1").hexdigest(), "0" * 64
     html = web.get(f"/panel/pedidos/nuevo?chat={id}&foto={una}&foto={ajena}").text  # solo las escogidas, y que sean de ese chat
     assert html.count('name="foto_chat"') == 1 and una in html and ajena not in html

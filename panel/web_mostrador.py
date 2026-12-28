@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import json
+
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from .chats import Chats
 from .datos import Conflicto
 from .documentos import a_word
-from .ia import MAX_FOTO, IA
+from .ia import MAX_FOTO, MAX_FOTOS, IA
 from .pedidos import Pedidos
 from .vistas_mostrador import VistasMostrador
 from .web import Sitio, ir, pagina
@@ -25,6 +27,16 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ia: IA, chats: Chats | None = None
     def aviso_de(request: Request):
         return AVISOS.get(request.query_params.get("ok", ""))
 
+    def al_lado(request: Request) -> bool:
+        return request.query_params.get("al-lado") == "1"
+
+    def json_de(x) -> dict:
+        try:
+            d = json.loads(x) if isinstance(x, str) and len(x) < 2000 else {}
+        except (ValueError, RecursionError):
+            d = {}
+        return d if isinstance(d, dict) else {}
+
     @ruta("/panel/mostrador", ["GET"], equipo=True)
     async def mostrador(request, sesion):
         return pagina(ver.tablero(sesion, aviso_de(request)))
@@ -35,7 +47,7 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ia: IA, chats: Chats | None = None
 
     @ruta("/panel/hoja", ["GET"], equipo=True)
     async def hoja(request, sesion):
-        return pagina(ver.hoja(sesion))
+        return pagina(ver.hoja(sesion, al_lado(request)), al_lado=al_lado(request))
 
     @ruta("/panel/respuestas", ["GET", "POST"], equipo=True)
     async def respuestas(request: Request, sesion, form=None):
@@ -57,25 +69,25 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ia: IA, chats: Chats | None = None
 
     @ruta("/panel/topper", ["GET"], equipo=True)
     async def topper(request, sesion):
-        return pagina(ver.topper(sesion, ia.lista(), ia.quedan(), ia.busca()), fotos_de_afuera=ia.busca())
+        return pagina(ver.topper(sesion, ia.lista(), ia.quedan(), ia.busca(), al_lado(request)), fotos_de_afuera=ia.busca(), al_lado=al_lado(request))
 
     @ruta("/panel/texto", ["GET", "POST"], equipo=True, maximo=400_000)
     async def texto(request: Request, sesion, form=None):
         if form is None:
             m = request.query_params.get("mensaje", "")
             previo = chats.contenido(int(m)) if chats and sesion["dueno"] and m.isascii() and m.isdecimal() and len(m) < 10 else ""
-            return pagina(ver.texto(sesion, ia.lista(), previo))
+            return pagina(ver.texto(sesion, ia.lista(), previo, al_lado=al_lado(request)), al_lado=al_lado(request))
         escrito = str(form.get("texto", ""))
         if not escrito.strip():
-            return pagina(ver.texto(sesion, ia.lista(), "", ("error", "Todavía no hay nada escrito.")), 409)
-        return Response(a_word(escrito), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                        headers={"Content-Disposition": 'attachment; filename="texto.docx"'})
+            return pagina(ver.texto(sesion, ia.lista(), "", ("error", "Todavía no hay nada escrito."), al_lado(request)), 409, al_lado=al_lado(request))
+        return Response(a_word(escrito, json_de(form.get("estilo"))), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        headers={"Content-Disposition": 'attachment; filename="documento.docx"'})
 
-    @ruta("/panel/ia/hacer", ["POST"], equipo=True, maximo=MAX_FOTO + 100_000)
+    @ruta("/panel/ia/hacer", ["POST"], equipo=True, maximo=2 * MAX_FOTO + 100_000)
     async def ia_hacer(request: Request, sesion, form):
         """Lo que piden topper.js, texto.js y pedido.js. Contesta datos, no una página."""
-        que, archivo = form.get("que"), form.get("foto")
-        foto = await archivo.read() if hasattr(archivo, "read") else b""
+        que, fotos = form.get("que"), [await a.read() for a in form.getlist("foto")[:MAX_FOTOS] if hasattr(a, "read")]
+        foto = fotos[0] if fotos else b""
         try:
             if que == "leer":
                 r = {"lee": await ia.leer(foto)}
@@ -87,6 +99,10 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ia: IA, chats: Chats | None = None
                 r = {"pedido": await ia.pedido(str(form.get("texto", "")))}
             elif que == "transcribir":
                 r = {"texto": await ia.transcribir(foto)}
+            elif que == "documento":
+                r = await ia.documento(fotos, str(form.get("dicho", "")))
+            elif que == "cambiar":
+                r = await ia.cambiar(str(form.get("texto", "")), json_de(form.get("estilo")), str(form.get("orden", "")))
             elif que == "crear":
                 r = {"imagen": await ia.crear(str(form.get("texto", "")))}
             else:

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 from . import pedidos as reglas
 from . import vistas_trabajo
+from .documentos import BASICO, LETRAS_DOC
 from .archivos import LETRAS, url
 from .datos import DIAS_LARGOS, MESES, hora_12
 from .html import Html, h
@@ -85,7 +87,7 @@ class VistasMostrador:
 
     # -- armar hoja ------------------------------------------------------------------------
 
-    def hoja(self, sesion) -> Html:
+    def hoja(self, sesion, al_lado: bool = False) -> Html:
         """Todo pasa en el navegador (hoja.js): la foto no se sube. A la vista solo lo que se usa siempre: tamaño, cuántas, papel e Imprimir."""
         def elegir(nombre, opciones, elegida):
             return h("div", (h("label", h("input", type="radio", name=nombre, value=v, checked=v == elegida), h("span", n)) for v, n in opciones), class_="junto")
@@ -117,11 +119,11 @@ class VistasMostrador:
                   h("p", h("b", id="resumen", role="status"), " ", h("button", "Guardar en PDF", type="button", id="bajar", class_="enlace", disabled=True), class_="bajo-hoja"),
                   class_="vista-hoja"),
                 class_="armar", id="armar"),
-            sesion=sesion, clase="de-hoja", guiones=("hoja.js",))
+            sesion=sesion, clase="de-hoja", guiones=("hoja.js",), al_lado=al_lado)
 
     # -- toppers y figuras -----------------------------------------------------------------
 
-    def topper(self, sesion, con_ia: bool, quedan: int, con_google: bool = False) -> Html:
+    def topper(self, sesion, con_ia: bool, quedan: int, con_google: bool = False, al_lado: bool = False) -> Html:
         """Rehace el topper de una foto: cada figura suelta, con el nombre y los años nuevos. La IA solo saca las figuras; las letras las pone el panel."""
         return self.m.pagina(
             "topper", "Topper", h("noscript", h("p", "Esta pantalla necesita JavaScript.")), h(
@@ -154,27 +156,35 @@ class VistasMostrador:
                 h("div",
                   h("div", h("div", (h("label", h("input", type="radio", name="papel", value=v, checked=v == "carta"), h("span", n)) for v, n in PAPELES), class_="junto"),
                     h("button", icono("impresion"), "Imprimir", type="button", id="imprimir", class_="principal", disabled=True), class_="mando"),
-                  h("p", id="problema", class_="malo", role="alert"), h("div", id="hojas", class_="hojas"),
+                  h("p", id="problema", class_="malo", role="alert"), h("button", "Sacar las figuras de la foto", type="button", id="empezar", class_="principal", hidden=True), h("div", id="hojas", class_="hojas"),
                   h("p", h("b", id="resumen", role="status"), " ", h("button", "Guardar en PDF", type="button", id="bajar", class_="enlace", disabled=True), class_="bajo-hoja"),
                   class_="vista-hoja"),
                 class_="armar", id="topper", data_hoja=url("hoja.js"), data_letras=" ".join(url(f"{n}.woff2") for n in LETRAS), data_ia=con_ia or None),
-            sesion=sesion, clase="de-hoja", guiones=("topper.js",))
+            sesion=sesion, clase="de-hoja", guiones=("topper.js",), al_lado=al_lado)
 
-    def texto(self, sesion, con_ia: bool, previo: str = "", aviso=None) -> Html:
-        """La foto a un lado y la hoja, ya con formato, al otro. Se corrige ahí mismo, como en Word."""
+    def texto(self, sesion, con_ia: bool, previo: str = "", aviso=None, al_lado: bool = False) -> Html:
+        """La foto a un lado y el documento ya armado al otro. Se corrige ahí mismo, o se le pide el cambio con palabras."""
+        def escoger(nombre, etiqueta, opciones, elegida):
+            return h("select", (h("option", n, value=v, selected=v == elegida) for v, n in opciones), name=nombre, aria_label=etiqueta)
         return self.m.pagina(
-            "texto", "Transcribir", h("noscript", h("p", "Esta pantalla necesita JavaScript.")), h(
-                "form", csrf(sesion), h("textarea", previo, name="texto", hidden=True, aria_label="Texto"),
-                h("div", h("label", icono("mas"), h("span", "Agregar fotos"), h("input", type="file", id="archivos", accept="image/*", multiple=True), class_="soltar chica"),
-                  h("p", id="problema", class_="malo", role="alert"), h("div", id="fotos", class_="fotos-texto"), class_="controles"),
-                h("div", h("div", h("div", h("button", "Título", type="button", data_formato="titulo"), h("button", "Centrar", type="button", data_formato="centro"),
-                                    h("button", h("b", "Negrita"), type="button", data_formato="negrita"), class_="formatos"),
-                           h("div", h("button", "Bajar Word"), h("button", icono("impresion"), "Imprimir", type="button", id="imprimir", class_="principal"), class_="botones"), class_="mando"),
-                  h("p", id="estado", role="status", class_="tenue"),
-                  h("div", id="papel", class_="papel", contenteditable="true", role="textbox", aria_multiline="true", aria_label="Hoja para corregir", spellcheck="true", lang="es"),
+            "texto", "Documento", h("noscript", h("p", "Esta pantalla necesita JavaScript.")), h(
+                "form", csrf(sesion), h("textarea", previo, name="texto", hidden=True, aria_label="Texto"), oculto(estilo=""),
+                h("div",
+                  h("div", (h("label", h("input", type="radio", name="modo", value=v, checked=v == "orden"), h("span", n)) for v, n in (("orden", "Ordenado"), ("copia", "Tal cual"))), class_="junto parejo"),
+                  h("div", id="ojo", class_="pregunta", hidden=True), h("div", id="fotos", class_="fotos-texto"),
+                  h("label", icono("mas"), h("span", "Agregar fotos"), h("input", type="file", id="archivos", accept="image/*", multiple=True), class_="soltar chica"), class_="controles"),
+                h("div",
+                  h("div", h("div", escoger("letra", "Letra", ((x, x) for x in LETRAS_DOC), "Arial"), h("input", type="number", name="tamano", value=12, min=8, max=40, aria_label="Tamaño de la letra"),
+                             escoger("papel", "Papel", PAPELES[:4], "carta"), class_="vestido"),
+                    h("div", h("button", "Bajar Word"), h("button", icono("impresion"), "Imprimir", type="button", id="imprimir", class_="principal"), class_="botones"), class_="mando"),
+                  con_ia and h("div", h("input", id="orden", maxlength=1000, autocomplete="off", aria_label="Pedile un cambio", placeholder="Pedile un cambio: letra más grande, hacelo en A4, quitá una firma…"),
+                               h("button", "Cambiar", type="button", id="cambiar"), class_="pedir"),
+                  h("p", id="problema", class_="malo", role="alert"),
+                  h("p", h("b", id="cuantas"), " ", h("span", id="estado", role="status"), " ", h("button", "Deshacer", type="button", id="deshacer", class_="enlace", hidden=True), class_="bajo-hoja"),
+                  h("div", h("div", id="papel", class_="papel", contenteditable="true", role="textbox", aria_multiline="true", aria_label="Hoja para corregir", spellcheck="true", lang="es"), id="mesa-papel"),
                   class_="vista-hoja"),
-                class_="armar", id="texto", method="post", action="/panel/texto", data_ia=con_ia or None, data_hoja=url("hoja.js")),
-            sesion=sesion, aviso=aviso, clase="de-hoja", guiones=("texto.js",))
+                class_="armar", id="texto", method="post", action="/panel/texto" + ("?al-lado=1" if al_lado else ""), data_ia=con_ia or None, data_hoja=url("hoja.js"), data_basico=json.dumps(BASICO)),
+            sesion=sesion, aviso=aviso, clase="de-hoja", guiones=("texto.js",), al_lado=al_lado)
 
     def ia(self, sesion, con_ia: bool, quedan: int, con_google: bool = False, aviso=None) -> Html:
         paso = lambda t, *d: h("li", h("b", t), h("p", *d))  # noqa: E731

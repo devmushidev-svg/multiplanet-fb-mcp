@@ -63,6 +63,7 @@ test("entiende los mensajes como los escriben", () => {
     "9 de alto por 5 de ancho": { medidas: "5x9" },
     "tamaño 50 cm x 25 cm": { medidas: "50x25" },
     "Es 6X8 en pulgadas": { medidas: "15.2x20.3" },
+    "me las imprime de 9 cm de alto, 4 de cada una": { medidas: "9 alto", copias: 4 },
     "Dos copias a color tamaño carta": { copias: 2, color: "Color", papel: "carta" },
     "Favor imprimir en blanco y Negro y anillar": { color: "Blanco y negro", acabado: "Encuadernado" },
     "un póster de 9 páginas por favor": { poster: [3, 3] },

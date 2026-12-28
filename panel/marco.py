@@ -108,7 +108,7 @@ _PARTES = {  # pestañas dentro de una sección: (clave, nombre, ruta, clase)
                       ("resultados", "Resultados", "/panel/resultados", "")),
     "pedidos": (("pedidos", "Pedidos", "/panel/pedidos", ""), ("chats", "Chats", "/panel/chats", "")),
     "hoja": (("trabajo", "Trabajo nuevo", "/panel/trabajo", ""), ("hoja", "Imprimir", "/panel/hoja", ""), ("topper", "Topper", "/panel/topper", ""),
-             ("texto", "Transcribir", "/panel/texto", "")),
+             ("texto", "Documento", "/panel/texto", "")),
     "chats": (("pedidos", "Pedidos", "/panel/pedidos", "solo-celular"), ("chats", "Chats", "/panel/chats", ""),
               ("aprendido", "Aprendido", "/panel/chats/aprendido", ""), ("conexion", "Conexión", "/panel/chats/conexion", "")),
 }
@@ -177,9 +177,11 @@ class Marco:
 
     def pagina(self, seccion: str, titulo: str, *cuerpo, sesion: dict, aviso: tuple | None = None, refrescar: bool = False,
                volver: str | None = None, barra=None, junto=None, clase: str = "", cabeza=None, entera: bool = False,
-               guiones: tuple = (), refrescar_cada: int = 0) -> Html:
+               guiones: tuple = (), refrescar_cada: int = 0, al_lado: bool = False) -> Html:
         """La barra de secciones, la cabeza (título y `junto`) y la hoja con el trabajo. `cabeza` reemplaza la de siempre; `entera` la
         quita: la página arma sus propias columnas. `barra`: los botones de decisión, fijos abajo en el celular."""
+        if al_lado:  # la abre un chat a la par: va sola, sin la barra
+            return documento(titulo, h("main", h("div", aviso and nota(aviso[0], aviso[1], role="status"), *cuerpo, class_="hoja"), class_=clase or None), clase="al-lado-de", guiones=guiones)
         numeros, todo, grupo = self.avisos(), self._todo(sesion), _DENTRO.get(seccion, seccion)
         aviso = aviso and nota(aviso[0], aviso[1], aviso[2] if len(aviso) > 2 else None, role="status")
         enlaces = [h("a", icono({"publicaciones": "publicar"}.get(clave, clave)), h("span", nombre),

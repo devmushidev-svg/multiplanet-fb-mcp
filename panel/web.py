@@ -20,7 +20,7 @@ from .datos import Conflicto, NoExiste
 MAX_CUERPO = 60 * 1024 * 1024
 CABECERAS = {
     "Content-Security-Policy": "default-src 'none'; img-src 'self' data: blob:; media-src 'self'; style-src 'self'; "
-                               "font-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; "
+                               "font-src 'self'; script-src 'self'; connect-src 'self'; frame-src 'self'; form-action 'self'; frame-ancestors 'none'; "
                                "base-uri 'none'",
     "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
     "Referrer-Policy": "same-origin", "Cache-Control": "no-store",
@@ -32,10 +32,16 @@ class Prohibido(Exception):
     pass
 
 
-def pagina(contenido: str, codigo: int = 200, fotos_de_afuera: bool = False) -> HTMLResponse:
-    """`fotos_de_afuera`: deja mostrar imágenes de otros sitios, solo en esa página."""
-    politica = CABECERAS["Content-Security-Policy"]
-    return HTMLResponse(contenido, codigo, {"Content-Security-Policy": politica.replace("blob:;", "blob: https:;")} if fotos_de_afuera else None)
+# para lo que el panel abre al lado de un chat: solo se deja meter en una página del mismo panel
+AL_LADO = {"Content-Security-Policy": CABECERAS["Content-Security-Policy"].replace("frame-ancestors 'none'", "frame-ancestors 'self'"), "X-Frame-Options": "SAMEORIGIN"}
+
+
+def pagina(contenido: str, codigo: int = 200, fotos_de_afuera: bool = False, al_lado: bool = False) -> HTMLResponse:
+    """`fotos_de_afuera`: deja mostrar imágenes de otros sitios, solo en esa página. `al_lado`: se abre dentro de otra del panel."""
+    mas = dict(AL_LADO) if al_lado else {}
+    if fotos_de_afuera:
+        mas["Content-Security-Policy"] = (AL_LADO if al_lado else CABECERAS)["Content-Security-Policy"].replace("blob:;", "blob: https:;")
+    return HTMLResponse(contenido, codigo, mas or None)
 
 
 def ir(ruta: str, ok: str | None = None) -> RedirectResponse:

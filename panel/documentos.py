@@ -120,18 +120,64 @@ if __name__ == "__main__":
     _hijo()
 
 
+LETRAS_DOC = ("Arial", "Times New Roman", "Calibri", "Cambria", "Georgia", "Verdana", "Century Gothic", "Comic Sans MS", "Courier New")
+PAPELES_DOC = {"carta": (21.59, 27.94), "a4": (21.0, 29.7), "oficio": (21.59, 33.02), "legal": (21.59, 35.56)}  # cm, igual que en hoja.js
+BASICO = {"letra": "Arial", "tamano": 12, "titulo": 14, "papel": "carta", "acostada": False, "interlineado": 1.5, "margen": 2.5, "color": "#000000"}
+
+
+def estilo(d) -> dict:
+    """El estilo completo y con sentido, venga de la IA o del navegador. Lo que no sirve queda en lo básico."""
+    d, r = d if isinstance(d, dict) else {}, dict(BASICO)
+    r["letra"] = next((x for x in LETRAS_DOC if x.lower() == str(d.get("letra", "")).strip().lower()), r["letra"])
+    r["papel"] = next((x for x in PAPELES_DOC if x == str(d.get("papel", "")).strip().lower()), r["papel"])
+    for k, a, b in (("tamano", 8, 40), ("titulo", 10, 60), ("interlineado", 1, 3), ("margen", 1, 6)):
+        try:
+            n = float(d.get(k, r[k]))
+            if n == n:  # no es «nan»
+                n = min(b, max(a, round(n, 2)))
+                r[k] = int(n) if n == int(n) else n
+        except (TypeError, ValueError, OverflowError):
+            pass
+    r["acostada"] = d.get("acostada") is True
+    if isinstance(d.get("color"), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", d["color"]):
+        r["color"] = d["color"].lower()
+    return r
+
+
 _CENTRO, _DERECHA, _PAREJO = '<w:jc w:val="center"/>', '<w:jc w:val="right"/>', '<w:jc w:val="both"/>'
 
 
-def a_word(texto: str) -> bytes:
-    """Un .docx en carta y Arial 12 con el formato que trae el texto: # título, ## subtítulo, ^ centrado, > derecha, - viñeta, **negrita** y | tablas |."""
-    def letras(t: str, negrita: bool = False, tamano: int = 24) -> str:
+def a_word(texto: str, como: dict | None = None) -> bytes:
+    """Un .docx con ese estilo y el formato que trae el texto: # título, ## subtítulo, ^ centrado, > derecha, - viñeta, **negrita**, | tablas | y [firma]."""
+    e = estilo(como)
+    normal, grande, color = round(e["tamano"] * 2), round(e["titulo"] * 2), "" if e["color"] == "#000000" else f'<w:color w:val="{e["color"][1:]}"/>'
+    ancho_hoja, alto_hoja = (round(x * 567) for x in (reversed(PAPELES_DOC[e["papel"]]) if e["acostada"] else PAPELES_DOC[e["papel"]]))
+    margen = round(e["margen"] * 567)
+
+    def letras(t: str, negrita: bool = False, tamano: int = normal, tinte: str = "") -> str:
         t = "".join(c for c in t if c == "\t" or c >= " " and not 0xD800 <= ord(c) <= 0xDFFF and c not in "\ufffe\uffff")
-        return "".join(f'<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>{"<w:b/>" if negrita or i % 2 else ""}<w:sz w:val="{tamano}"/></w:rPr>'
+        return "".join(f'<w:r><w:rPr><w:rFonts w:ascii="{e["letra"]}" w:hAnsi="{e["letra"]}" w:cs="{e["letra"]}"/>{"<w:b/>" if negrita or i % 2 else ""}{tinte}<w:sz w:val="{tamano}"/></w:rPr>'
                        f'<w:t xml:space="preserve">{escape(p)}</w:t></w:r>' for i, p in enumerate(re.split(r"\*\*(.+?)\*\*", t)) if p)
 
-    def parrafo(dentro: str, estilo: str = "", despues: int = 160, sangria: str = "") -> str:
-        return f'<w:p><w:pPr><w:spacing w:after="{despues}" w:line="336" w:lineRule="auto"/>{sangria}{estilo}</w:pPr>{dentro}</w:p>'
+    def parrafo(dentro: str, lado: str = "", despues: int = normal * 7, sangria: str = "", antes: int = 0, linea: int = round(e["interlineado"] * 240), junto: bool = False) -> str:
+        return (f'<w:p><w:pPr>{"<w:keepNext/>" if junto else ""}<w:spacing w:before="{antes}" w:after="{despues}" w:line="{linea}" w:lineRule="auto"/>{sangria}{lado}</w:pPr>'
+                f'{dentro}</w:p>')
+
+    def firmas(gente: list[list[str]]) -> str:
+        """Cada quien con su raya, de dos en dos."""
+        util, r = ancho_hoja - 2 * margen, parrafo("", despues=normal * 30, junto=True)
+        for i in range(0, len(gente), 2):
+            fila, n = gente[i:i + 2], len(gente[i:i + 2])
+            hueco, raya = round(util * .1), round(util * .42)
+            orilla = (util - raya * n - hueco * (n - 1)) // 2
+            anchos = [orilla] + ([raya] if n == 1 else [raya, hueco, raya]) + [orilla]
+            celdas = ["", *([fila[0]] if n == 1 else [fila[0], "", fila[1]]), ""]
+            r += (f'<w:tbl><w:tblPr><w:tblW w:w="{sum(anchos)}" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>' + "".join(f'<w:gridCol w:w="{a}"/>' for a in anchos) +
+                  '</w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>' + "".join(
+                      f'<w:tc><w:tcPr><w:tcW w:w="{a}" w:type="dxa"/>' + ('<w:tcBorders><w:top w:val="single" w:sz="8" w:space="0" w:color="000000"/></w:tcBorders>' if c else "") + "</w:tcPr>" +
+                      ("".join(parrafo(letras(x, not k), _CENTRO, 0, antes=0 if k else 60, linea=260) for k, x in enumerate(c)) if c else parrafo("", despues=0)) + "</w:tc>"
+                      for a, c in zip(anchos, celdas)) + "</w:tr></w:tbl>" + parrafo("", despues=normal * 24 if i + 2 < len(gente) else 0))
+        return r
 
     def tabla(filas: list[list[str]]) -> str:
         ancho = max(map(len, filas))
@@ -150,10 +196,13 @@ def a_word(texto: str) -> bytes:
         if filas:
             cuerpo.append(tabla(filas))
             filas = []
-        if t.startswith("## "):
-            cuerpo.append(parrafo(letras(t[3:], True)))
+        if t.lower().startswith("[firma]"):
+            gente = [[x.strip() for x in g.replace("**", "").split(" / ") if x.strip()] for g in t[7:].split("|")]
+            cuerpo.append(firmas([g or ["\u00a0"] for g in gente][:8]))
+        elif t.startswith("## "):
+            cuerpo.append(parrafo(letras(t[3:].replace("**", ""), True, tinte=color), junto=True))
         elif t.startswith("# "):
-            cuerpo.append(parrafo(letras(t[2:], True, 28), _CENTRO, 240))
+            cuerpo.append(parrafo(letras(t[2:].replace("**", ""), True, grande, color), _CENTRO, normal * 10, junto=True))
         elif t.startswith(("^ ", "> ")):
             cuerpo.append(parrafo(letras(t[2:]), _CENTRO if t[0] == "^" else _DERECHA))
         elif t.startswith("- "):
@@ -169,6 +218,7 @@ def a_word(texto: str) -> bytes:
         z.writestr("_rels/.rels", inicio + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type='
                    '"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
         z.writestr("word/document.xml", inicio + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + "".join(cuerpo) +
-                   '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1417" w:right="1417" w:bottom="1417" w:left="1417" w:header="708" w:footer="708" '
+                   '<w:sectPr>' + f'<w:pgSz w:w="{ancho_hoja}" w:h="{alto_hoja}"{" w:orient=" + chr(34) + "landscape" + chr(34) if e["acostada"] else ""}/>' +
+                   f'<w:pgMar w:top="{margen}" w:right="{margen}" w:bottom="{margen}" w:left="{margen}" w:header="567" w:footer="567" '
                    'w:gutter="0"/></w:sectPr></w:body></w:document>')
     return b.getvalue()

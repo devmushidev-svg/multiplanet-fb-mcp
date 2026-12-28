@@ -270,13 +270,14 @@ En Linux o Mac es igual, con `python3 -m venv venv`, `venv/bin/python` y `export
 ### La pantalla de los empleados
 
 Quien entra con cuenta del equipo (Ajustes, Equipo) ve cuatro partes: **Mostrador** (los trabajos en columnas), **Trabajo nuevo**, **Calcular** y
-**Respuestas**. En Trabajo nuevo se pone la foto y lo que pide el cliente, y quedan tres opciones a un toque: solo imprimir, topper o transcribir.
+**Respuestas**. En Trabajo nuevo se pone la foto y lo que pide el cliente, y quedan tres opciones a un toque: solo imprimir, topper o documento
+(ordenado, o copiado tal cual). Se abren ahí mismo, y al documento se le piden los cambios con palabras.
 Al lado de cada chat sale lo mismo ya lleno con sus fotos y lo que se habló; los chats solo los ve el dueño. Al imprimir, las medidas nunca
 deforman ni cortan la foto. Las cuentas se prueban con `node --test tests/*.test.mjs` (pytest también las corre si hay Node).
 
 El equipo entra sin contraseña por un enlace que siempre es el mismo (Ajustes, Equipo). Ese enlace no abre la cuenta del dueño.
 
-**Topper**, **Transcribir** y leer lo que pidió usan la IA gratis de Cloudflare si el dueño la conecta en Ajustes. El panel cuenta las imágenes y se detiene
+**Topper**, **Documento** y leer lo que pidió usan la IA gratis de Cloudflare si el dueño la conecta en Ajustes. El panel cuenta las imágenes y se detiene
 antes de pasarse de lo gratis. La búsqueda de la imagen original usa Google Cloud Vision y es opcional.
 
 ### La oficina en 3D

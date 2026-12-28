@@ -35,7 +35,7 @@ export function entender(texto) {
     if ((m = busca(`(?:son|serian|ocupo|necesito|quiero|voy a ocupar) (?:como |unas? |unos )?${N} (?:por todas|en total|tarjet|foto|sticker|imagen|calcoman|etiqueta)`)) || (m = busca(`${N} (?:por todas|en total)`))) r.total = num(m[1]);
     if (r.total === r.por) delete r.total;
   }
-  if ((m = busca(`${N} (?:copias?|juegos?|ejemplares|impresiones)`))) r.copias = num(m[1]);
+  if ((m = busca(`${N} (?:copias? |fotos? |impresiones )?(?:de|por) cada (?:una?|foto|imagen)`))) r.copias = num(m[1]); else if ((m = busca(`${N} (?:copias?|juegos?|ejemplares|impresiones)`))) r.copias = num(m[1]);
   if (/blanco y negro|b\/n|\bbn\b|en negro/.test(t)) r.color = "Blanco y negro"; else if (/a color/.test(t)) r.color = "Color";
   if ((m = t.match(/\b(carta|oficio|legal|a4|tabloide)\b/))) r.papel = m[1];
   if ((m = t.match(/papel foto|fotografico|cartoncillo|sticker|adhesivo|opalina|papel bond/))) r.material = m[0] === "fotografico" ? "papel foto" : m[0] === "adhesivo" ? "sticker" : m[0];
@@ -286,7 +286,7 @@ if (formulario) {
   // lo que pidió el cliente ya llega puesto; la persona solo revisa
   const trae = new URLSearchParams(location.hash.slice(1)), r = entender(trae.get("dicho") || "");
   if (r.poster) { poner("modo", "poster"); [campos.cols.value, campos.filas.value] = r.poster; } else if (r.medidas) { poner("modo", "medida"); campos.medidas.value = r.medidas; } else if (r.por) campos.por.value = r.por;
-  const n = r.total ?? (r.por || r.medidas ? r.copias : null); if (n) campos.cuantas.value = n;
+  const n = +trae.get("cada") || (r.total ?? (r.por || r.medidas ? r.copias : null)); if (n) campos.cuantas.value = n;
   if (r.papel) poner("papel", r.papel); campos.gris.checked = r.color === "Blanco y negro";
   if (campos.medidas.value && leerMedidas(campos.medidas.value).length === 1) { const [m] = leerMedidas(campos.medidas.value); if (m.alto || m.ancho) { manda = m.alto ? "alto" : "ancho"; campos[manda].value = m.alto || m.ancho; campos.medidas.value = ""; } }
   mostrar(); traer(trae).then((b) => b.length && agregar(b));

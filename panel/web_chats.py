@@ -16,7 +16,7 @@ from .datos import Conflicto, NoExiste
 from .escucha import Escucha
 from .ia import IA
 from .vistas_chats import VistasChats
-from .web import Sitio, ir, pagina
+from .web import AL_LADO, Sitio, ir, pagina
 
 AVISOS = {
     "ya": ("bien", "Listo: ya no espera respuesta."), "descartado": ("bien", "Listo: no era un pedido."),
@@ -75,7 +75,7 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
             es_pdf = f.read(5) == b"%PDF-"
         # solo el PDF se abre en el navegador; lo demás se baja, para que nada de afuera corra dentro del panel
         return FileResponse(archivo, media_type="application/pdf" if es_pdf else "application/octet-stream", filename=nombre,
-                            content_disposition_type="inline" if es_pdf else "attachment", headers={"Cache-Control": "no-store"})
+                            content_disposition_type="inline" if es_pdf else "attachment", headers={"Cache-Control": "no-store"} | (AL_LADO if es_pdf else {}))
 
     @ruta("/panel/chats/foto/{sha}", ["GET"])
     async def chat_foto(request, sesion):

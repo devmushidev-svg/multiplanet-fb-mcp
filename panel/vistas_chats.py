@@ -193,7 +193,7 @@ class VistasChats:
     def _papel(self, m: dict) -> Html:
         detalles = " · ".join(filter(None, (m["paginas"] and f"{m['paginas']} {'página' if m['paginas'] == 1 else 'páginas'}", self._cuando(m["cuando"]))))
         return h("li", icono("documento"), h("span", m["nombre_archivo"] or "Documento", h("small", detalles), h(
-            "span", h("a", "Abrir e imprimir", href=f"/panel/chats/documento/{m['id']}", target="_blank") if m["original"] else h("small", "Para imprimirlo, abrilo en WhatsApp."),
+            "span", h("a", "Abrir e imprimir", href=f"/panel/chats/documento/{m['id']}", target="_blank", data_pdf=(m["nombre_archivo"] or "").lower().endswith(".pdf") or None) if m["original"] else h("small", "Para imprimirlo, abrilo en WhatsApp."),
             m["contenido"] and h("a", "Editar el texto", href=f"/panel/texto?mensaje={m['id']}"), class_="enlaces")))
 
     def _al_lado(self, sesion, c: dict) -> Html:

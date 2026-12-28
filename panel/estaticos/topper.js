@@ -202,7 +202,7 @@ if (formulario) {
   };
   let todas = []; // las fotos que llegaron juntas
   const sacarTodas = con($("sacar"), async () => { $("resumen").textContent = "Sacando las figuras…"; if (todas.length < 2) return sacar(); for (const [i, f] of todas.entries()) { await poner(f, i > 0); await sacar(i > 0); } });
-  $("sacar").addEventListener("click", sacarTodas);
+  $("sacar").addEventListener("click", sacarTodas); $("empezar").addEventListener("click", () => { $("empezar").hidden = true; recibir(todas); });
   $("foto-topper").addEventListener("click", async () => { const r = await recortar(foto); if (r?.img) { await recibir([r.img]); } });
   $("juntas")?.addEventListener("click", con($("juntas"), () => juntas()));
   $("blanca").addEventListener("click", con($("blanca"), async () => usar(foto)));
@@ -228,7 +228,7 @@ if (formulario) {
     lee = null; if (!sumar) piezas = piezas.filter((p) => p.que !== "figura"); const c = $("original"), e = Math.min(1, 480 / Math.max(foto.width, foto.height)); c.width = foto.width * e; c.height = foto.height * e; c.getContext("2d").drawImage(foto, 0, 0, c.width, c.height);
     $("foto-topper").hidden = false; listar();
   };
-  const recibir = async (f) => { todas = f.slice(0, 4); await poner(todas[0]); if (foto && formulario.hasAttribute("data-ia")) return blanca(foto) ? usar(foto) : sacarTodas(); };
+  const recibir = async (f, espera) => { todas = f.slice(0, 4); await poner(todas[0]); $("empezar").hidden = !espera; if (espera) return; if (foto && formulario.hasAttribute("data-ia")) return blanca(foto) ? usar(foto) : sacarTodas(); };
   $("archivos").addEventListener("change", (e) => { recibir([...e.target.files]); e.target.value = ""; });
   document.addEventListener("paste", (e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); recibir(f); } });
   const soltar = formulario.querySelector(".soltar");
@@ -241,5 +241,5 @@ if (formulario) {
   });
   const trae = new URLSearchParams(location.hash.slice(1)); for (const k of ["nombre", "edad"]) if (trae.get(k)) campos[k].value = trae.get(k);
   letras(); listar();
-  const llegaron = await traer(trae); if (llegaron.length) recibir(llegaron);
+  const llegaron = await traer(trae); if (llegaron.length) recibir(llegaron, trae.get("espera") && formulario.hasAttribute("data-ia"));
 }

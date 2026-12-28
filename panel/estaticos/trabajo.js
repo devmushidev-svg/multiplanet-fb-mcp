@@ -11,6 +11,7 @@ if (t) {
     const s = dicho.toLowerCase();
     return /topper|figuras|personaje/.test(s) ? "topper" : /transcrib|digit|pasar? a (word|limpio|compu)|levant/.test(s) ? "transcribir" : /imprim|copia|tamaño|por (hoja|p[aá]gina)|\bcm\b/.test(s) ? "imprimir" : "";
   };
+  const CUAL = { imprimir: "hoja", topper: "topper", transcribir: "texto" };
   const hora12 = (h) => `${(+h.slice(0, 2) + 11) % 12 + 1}:${h.slice(3)} ${+h.slice(0, 2) < 12 ? "a. m." : "p. m."}`;
 
   const mostrar = () => {
@@ -19,7 +20,8 @@ if (t) {
     const para = [{ hoy: "Hoy", manana: "Mañana", otro: lee?.dia && lee.dia.split("-").reverse().slice(0, 2).join("/") }[cuando], hora && hora12(hora)].filter(Boolean).join(", ");
     $("pidio").className = lee?.detalle || dicho ? "" : "tenue";
     $("pidio").textContent = lee?.detalle ? (lee.detalle[0].toUpperCase() + lee.detalle.slice(1).replace(/\.$/, "")) + (para ? `. ${para}` : "").replace(/\.$/, "") + "." : dice || t.dataset.leyendo ? "" : n ? "Mandó la foto sin decir para qué." : "No ha pedido nada nuevo.";
-    for (const a of t.querySelectorAll("[data-ir]")) a.classList.toggle("esta", a.dataset.ir === { imprimir: "hoja", topper: "topper", transcribir: "texto" }[accion]);
+    for (const a of t.querySelectorAll("[data-ir]")) a.classList.toggle("esta", a.dataset.ir === (abierta || CUAL[accion]));
+    $("t-otras").hidden = !abierta || abierta === "pdf" || con === escogidas();
     $("t-datos").hidden = accion !== "topper";
     for (const [id, v] of [["t-nombre", lee?.datos?.nombre], ["t-edad", lee?.datos?.edad]]) if (v && !$(id).value) $(id).value = v;
     const falta = $("t-falta"), pregunta = lee?.preguntar || ""; falta.hidden = !pregunta || !t.dataset.telefono;
@@ -27,18 +29,29 @@ if (t) {
     $("t-guardar").hidden = !lee?.tipo;
   };
 
-  // cada opción lleva las fotos escogidas y lo que pidió; la otra pantalla ya abre con todo hecho
-  t.addEventListener("click", async (e) => {
-    const a = e.target.closest("[data-ir]"); if (!a) return; e.preventDefault();
+  // cada opción se abre aquí mismo, al lado, con las fotos escogidas y lo que pidió ya puestos
+  const marco = $("t-marco"); let abierta = "", con = "";
+  const escogidas = () => puestas().join() + mias.length;
+  const cerrar = () => { t.classList.remove("abierto"); marco.replaceChildren(); abierta = ""; mostrar(); };
+  const meter = (ruta, cual) => { // un marco nuevo cada vez: así «atrás» en el navegador sigue sacando del chat y no de la herramienta
+    const f = Object.assign(document.createElement("iframe"), { src: ruta, title: "Herramienta" }); marco.replaceChildren(f); abierta = cual; con = escogidas(); t.classList.add("abierto"); t.dataset.abierta = cual; mostrar();
+  };
+  const abrir = async (cual, sola) => {
     const q = new URLSearchParams(puestas().map((f) => ["foto", f])), { r } = pedido; if (mias.length) q.set("local", await dejar(mias));
-    if (a.dataset.ir === "hoja") {
-      const medidas = r.medidas || lee?.medidas, por = r.por || lee?.por_pagina, cuantas = r.total ?? (lee?.cuantas || r.copias), papel = r.papel || lee?.papel;
+    if (cual === "hoja") {
+      const medidas = r.medidas || lee?.medidas, por = r.por || lee?.por_pagina, n = mias.length || puestas().length || 1, cada = r.copias || Math.ceil((r.total || +lee?.cuantas || 0) / n), papel = r.papel || lee?.papel;
       q.set("dicho", [r.poster ? `${r.poster[0]} hojas de ancho por ${r.poster[1]} de alto` : medidas ? (/x/.test(medidas) ? medidas.split(" ").map((m) => `${m} cm`).join(" ") : medidas) : por && `${por} por hoja`,
-        cuantas && `son ${cuantas} en total`, papel && `papel ${papel}`, r.color === "Blanco y negro" && "blanco y negro"].filter(Boolean).join(", "));
+        papel && `papel ${papel}`, r.color === "Blanco y negro" && "blanco y negro"].filter(Boolean).join(", ")); if (cada) q.set("cada", cada);
     }
-    if (a.dataset.ir === "topper") { q.set("nombre", $("t-nombre").value.trim()); q.set("edad", $("t-edad").value.trim()); }
-    location.href = `/panel/${a.dataset.ir}#${q}`;
+    if (cual === "topper") { q.set("nombre", $("t-nombre").value.trim()); q.set("edad", $("t-edad").value.trim()); if (sola) q.set("espera", "1"); }
+    if (cual === "texto") { q.set("dicho", dicho.slice(-1500)); if (!dice) q.set("chat", "1"); }
+    meter(`/panel/${cual}?al-lado=1#${q}`, cual);
+  };
+  t.addEventListener("click", (e) => {
+    const a = e.target.closest("[data-ir]"), pdf = e.target.closest("[data-pdf]"); if (e.ctrlKey || e.metaKey) return;
+    if (a) { e.preventDefault(); abrir(a.dataset.ir); } else if (pdf && matchMedia("(min-width: 900px)").matches) { e.preventDefault(); meter(pdf.getAttribute("href"), "pdf"); }
   });
+  $("t-cerrar").addEventListener("click", cerrar); $("t-otras").addEventListener("click", () => abrir(abierta));
   $("t-guardar").addEventListener("submit", () => {
     const { hora, cuando } = pedido, q = { tipo: lee.tipo, detalle: lee.detalle || dicho.slice(0, 1500), cuando: cuando || "", dia: lee.dia, hora, entrega: lee.entrega, direccion: lee.direccion, gusta: "" };
     for (const [k, v] of Object.entries(lee.datos)) q[`d_${lee.tipo}_${k}`] = v; if (lee.tipo === "topper") { q.d_topper_nombre = $("t-nombre").value; q.d_topper_edad = $("t-edad").value; }
@@ -56,6 +69,12 @@ if (t) {
     } catch { /* sin IA quedan las reglas y las opciones */ }
     delete t.dataset.leyendo; mostrar();
   };
+
+  // la foto en grande, aquí mismo
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest(".foto-chat a"); if (!a || e.ctrlKey || e.metaKey) return; e.preventDefault();
+    const d = Object.assign(document.createElement("dialog"), { className: "en-grande" }); d.append(Object.assign(new Image(), { src: a.href, alt: "Foto del chat" })); d.addEventListener("click", () => d.close()); d.addEventListener("close", () => d.remove()); document.body.append(d); d.showModal();
+  });
 
   // la misma foto sale en la conversación y al lado: se marcan juntas
   const album = () => { for (const b of document.querySelectorAll(".todas")) { const x = [...b.closest("li").querySelectorAll(".escoge")]; b.textContent = x.every((y) => y.checked) ? "Quitar todas" : `Escoger las ${x.length}`; } };
@@ -77,5 +96,7 @@ if (t) {
     document.addEventListener("paste", (e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); recibir(f); } });
     addEventListener("dragover", (e) => e.preventDefault()); addEventListener("drop", (e) => { e.preventDefault(); recibir([...(e.dataTransfer?.files || [])]); });
   }
-  if (lee || dice) mostrar(); else leer();
+  if (lee || dice) mostrar(); else await leer();
+  // en la compu, lo que pidió ya sale abierto al lado del chat
+  if (!dice && t.dataset.leer && !abierta && CUAL[pedido.accion] && puestas().length && matchMedia("(min-width: 900px)").matches) abrir(CUAL[pedido.accion], true);
 }
