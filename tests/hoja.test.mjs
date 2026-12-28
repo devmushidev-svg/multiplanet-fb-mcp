@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const codigo = readFileSync(new URL("../panel/estaticos/hoja.js", import.meta.url));
-const { PAPEL, acomodar, entender, leerMedidas, pdf } = await import("data:text/javascript;base64," + codigo.toString("base64"));
+const { PAPEL, acomodar, corteGirado, entender, leerMedidas, pdf } = await import("data:text/javascript;base64," + codigo.toString("base64"));
 const base = { papel: "carta", orilla: 0.5, espacio: 0.3, por: 4, medidas: [], cols: 2, filas: 2, llenar: false };
 
 // nada se sale de la hoja ni se encima
@@ -84,4 +84,13 @@ test("el PDF sale bien formado", async () => {
   const t = Buffer.from(await pdf([pagina, pagina]).arrayBuffer()).toString("latin1"), xref = +t.match(/startxref\n(\d+)/)[1];
   assert.ok(t.startsWith("%PDF-1.4") && t.slice(xref, xref + 4) === "xref" && t.includes("/Count 2") && t.includes("[0 0 612.00 792.00]"));
   t.slice(xref).match(/\d{10} 00000 n/g).forEach((x, i) => assert.ok(t.slice(+x.slice(0, 10)).startsWith(`${i + 1} 0 obj`)));
+});
+
+test("al girar la foto el recorte sigue en el mismo pedazo", () => {
+  const cerca = (a, b) => a.forEach((n, i) => assert.ok(Math.abs(n - b[i]) < 1e-9, `${a} ≠ ${b}`));
+  cerca(corteGirado([0, 0, .5, .25], 90, 100, 200, 200, 100), [.75, 0, .25, .5]); // la esquina de arriba a la izquierda pasa a la derecha
+  let c = [.1, .2, .3, .4]; for (const [w, h] of [[100, 200], [200, 100], [100, 200], [200, 100]]) c = corteGirado(c, 90, w, h, h, w); cerca(c, [.1, .2, .3, .4]); // cuatro vueltas la dejan igual
+  assert.deepEqual(corteGirado([0, 0, 1, 1], 7, 100, 200, 124, 211), [0, 0, 1, 1]);
+  for (const g of [-30, 5, 44, 100]) { const [x, y, w, h] = corteGirado([0, 0, .9, .9], g, 100, 200, 180, 220); assert.ok(x >= 0 && y >= 0 && x + w <= 1.000001 && y + h <= 1.000001); }
+  for (const modo of ["varias", "medida"]) assert.ok(acomodar([{ r: 1.4, copias: 4, fijo: true }], { ...base, modo, medidas: leerMedidas("12 ancho") }).hojas.flat().every((p) => !p.giro), modo); // la que giró la persona no se vuelve a voltear
 });

@@ -21,7 +21,6 @@ _TRAZOS = {
     "calcular": '<rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M8.5 7.5h7M8.5 12h.01M12 12h.01'
                 'M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01"/>',
     "ajustes": '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
-    "recortar": '<path d="M7 3v14h14M3 7h14v14"/>',
     "publicar": '<path d="M4 12 20 5l-4.5 15-3.8-6.2z"/><path d="M20 5l-8.3 8.8"/>',
     "buscar": '<circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/>',
     "mas": '<path d="M12 5v14M5 12h14"/>',

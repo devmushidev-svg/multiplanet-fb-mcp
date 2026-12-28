@@ -52,7 +52,7 @@ export function entender(texto) {
 const cabe = (r, w, h) => (w / h > r ? [h * r, h] : [w, w / r]); // el tamaño más grande que entra sin recortar
 
 /** `fotos`: [{ r: ancho/alto, copias }]. Devuelve { w, h, hojas: [[{ f, x, y, w, h, giro }]], final? } o lanza un Error que se le muestra a la persona. */
-export function acomodar(fotos, o) {
+export function acomodar(fotos, o) { // `fijo`: la persona ya la giró a su gusto, así que no se acuesta para ahorrar papel
   const [pw, ph] = PAPEL[o.papel], m = o.orilla, g = o.espacio, lados = [[pw, ph], [ph, pw]];
   if (o.modo === "poster") {
     const r = fotos[0].r; let mejor;
@@ -71,14 +71,14 @@ export function acomodar(fotos, o) {
     for (const [w, h] of lados) for (let c = 1; c <= n; c++) {
       const filas = Math.ceil(n / c), cw = (w - 2 * m - (c - 1) * g) / c, ch = (h - 2 * m - (filas - 1) * g) / filas;
       if (cw < 0.5 || ch < 0.5) continue;
-      const area = Math.max(...[r, 1 / r].map((x) => { const [a, b] = cabe(x, cw, ch); return a * b; }));
+      const area = Math.max(...(fotos[0].fijo ? [r] : [r, 1 / r]).map((x) => { const [a, b] = cabe(x, cw, ch); return a * b; }));
       if (!mejor || area > mejor.area + 0.01) mejor = { w, h, c, cw, ch, area };
     }
     if (!mejor) throw new Error("No caben tantas en esa hoja.");
     const { w, h, c, cw, ch } = mejor, hojas = [];
     lista.forEach((f, i) => {
       if (i % n === 0) hojas.push([]);
-      const k = i % n, q = fotos[f].r, a = cabe(q, cw, ch), b = cabe(1 / q, cw, ch), giro = b[0] * b[1] > a[0] * a[1] + 0.01, [iw, ih] = o.llenar ? [cw, ch] : giro ? b : a;
+      const k = i % n, q = fotos[f].r, a = cabe(q, cw, ch), b = cabe(1 / q, cw, ch), giro = !fotos[f].fijo && b[0] * b[1] > a[0] * a[1] + 0.01, [iw, ih] = o.llenar ? [cw, ch] : giro ? b : a;
       hojas.at(-1).push({ f, x: m + (k % c) * (cw + g) + (cw - iw) / 2, y: m + Math.floor(k / c) * (ch + g) + (ch - ih) / 2, w: iw, h: ih, giro });
     });
     return { w, h, hojas };
@@ -93,7 +93,7 @@ export function acomodar(fotos, o) {
   let mejor;
   for (const [w, h] of lados) for (const acostar of [false, true]) {
     const uw = w - 2 * m, uh = h - 2 * m, e = 0.005;
-    const ps = piezas.map((p) => { const giro = acostar ? p.h > p.w : false, d = giro ? { w: p.h, h: p.w } : p; return d.w > uw + e || d.h > uh + e ? { f: p.f, w: d.h, h: d.w, giro: !giro } : { f: p.f, w: d.w, h: d.h, giro }; });
+    const ps = piezas.map((p) => { const giro = acostar && !fotos[p.f].fijo ? p.h > p.w : false, d = giro ? { w: p.h, h: p.w } : p; return d.w > uw + e || d.h > uh + e ? { f: p.f, w: d.h, h: d.w, giro: !giro } : { f: p.f, w: d.w, h: d.h, giro }; });
     if (ps.some((p) => p.w > uw + e || p.h > uh + e)) continue;
     ps.sort((a, b) => b.h - a.h || b.w - a.w);
     const hojas = [], filas = []; // cada pieza va en la primera fila donde quepa
@@ -151,42 +151,51 @@ export async function traer(trae) {
   return r.filter(Boolean);
 }
 
-/** Abre la foto en grande para quitarle lo que sobra. Devuelve { img?, copias?, quitar? } o null si no cambió nada. */
-export function recortar(foto, { copias, original } = {}) {
-  return new Promise((listo) => {
-    const el = (e, mas = {}, ...hijos) => { const x = Object.assign(document.createElement(e), mas); x.append(...hijos); return x; };
-    const d = el("dialog", { className: "recorte" }), l = el("canvas"), x = l.getContext("2d"), boton = (t, clase = "") => el("button", { type: "button", textContent: t, className: clase });
-    const usar = boton("Listo", "principal"), girar = boton("Girar"), volver = boton("Volver a la original"), quitar = boton("Quitar la foto", "enlace"), cuantas = el("input", { type: "number", min: 1, max: 500, value: copias ?? "", placeholder: "1" });
-    let img = foto, e = 1, c, toma = null, cambio = false;
-    const pintar = () => {
-      x.drawImage(img, 0, 0, l.width, l.height); x.fillStyle = "#000a"; const [a, b, w, h] = c;
-      x.fillRect(0, 0, l.width, b); x.fillRect(0, b + h, l.width, l.height); x.fillRect(0, b, a, h); x.fillRect(a + w, b, l.width, h);
-      x.strokeStyle = "#fff"; x.lineWidth = 2; x.strokeRect(a, b, w, h); x.fillStyle = "#d93600"; for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1], [.5, 0], [.5, 1], [0, .5], [1, .5]]) x.fillRect(a + w * i - 6, b + h * j - 6, 12, 12);
-    };
-    const poner = (i) => { img = i; e = Math.min(1, Math.min(innerWidth - 64, 760) / i.width, (innerHeight - 220) / i.height); l.width = Math.round(i.width * e); l.height = Math.round(i.height * e); c = [0, 0, l.width, l.height]; pintar(); };
-    const donde = (ev) => { const r = l.getBoundingClientRect(); return [(ev.clientX - r.left) * l.width / r.width, (ev.clientY - r.top) * l.height / r.height]; };
-    l.addEventListener("pointerdown", (ev) => { // agarra la orilla más cercana, o la mueve entera
-      const [px, py] = donde(ev), [a, b, w, h] = c, m = 22, cerca = (n, v) => Math.abs(n - v) < m;
-      toma = { px, py, c: [...c], x: cerca(px, a) ? -1 : cerca(px, a + w) ? 1 : 0, y: cerca(py, b) ? -1 : cerca(py, b + h) ? 1 : 0 }; l.setPointerCapture(ev.pointerId);
+/** El pedazo de la foto que queda. `c`: [x, y, ancho, alto], de 0 a 1. */
+export const pedazo = (foto, [x, y, w, h]) => (x < .003 && y < .003 && w > .994 && h > .994 ? foto : createImageBitmap(foto, Math.round(x * foto.width), Math.round(y * foto.height), Math.max(1, Math.round(w * foto.width)), Math.max(1, Math.round(h * foto.height))));
+
+/** La foto girada esos grados, entera: si queda de lado, las esquinas salen blancas. */
+export function girada(foto, grados) {
+  if (!grados) return foto; const a = grados * Math.PI / 180, s = Math.abs(Math.sin(a)), k = Math.abs(Math.cos(a)), l = Object.assign(document.createElement("canvas"), { width: Math.round(foto.width * k + foto.height * s), height: Math.round(foto.width * s + foto.height * k) }), x = l.getContext("2d");
+  x.fillStyle = "#fff"; x.fillRect(0, 0, l.width, l.height); x.imageSmoothingQuality = "high"; x.translate(l.width / 2, l.height / 2); x.rotate(a); x.drawImage(foto, -foto.width / 2, -foto.height / 2); return createImageBitmap(l);
+}
+/** A dónde va a dar el recorte `c` cuando una foto de `ow` × `oh` se gira `d` grados y queda de `nw` × `nh`. */
+export function corteGirado([x, y, w, h], d, ow, oh, nw, nh) {
+  if (w > .994 && h > .994) return [0, 0, 1, 1]; const a = d * Math.PI / 180, vx = (x + w / 2 - .5) * ow, vy = (y + h / 2 - .5) * oh, deLado = Math.round(d / 90) % 2 !== 0;
+  const p = Math.min(1, (deLado ? h * oh : w * ow) / nw), q = Math.min(1, (deLado ? w * ow : h * oh) / nh), en = (v, m) => Math.max(0, Math.min(1 - m, v));
+  return [en(.5 + (vx * Math.cos(a) - vy * Math.sin(a)) / nw - p / 2, p), en(.5 + (vx * Math.sin(a) + vy * Math.cos(a)) / nh - q / 2, q), p, q];
+}
+
+/** Pone puntos en las orillas de la foto, ahí mismo donde está, para recortarla arrastrando. `sitio`: dónde se ve ahora ({ x, y, w, h } en pantalla);
+ *  si es muy chiquita se agranda. `libre`: el espacio que se puede usar. Avisa con `alSoltar(c)` cada vez que se suelta un punto, y con `alGirar(grados)` si se
+ *  usa el de girar: un toque son 90; arrastrándolo, lo que haga falta para enderezarla. */
+export function puntos(foto, corte, sitio, libre, alSoltar, alGirar) {
+  const nuevo = (clase, ...h) => { const x = Object.assign(document.createElement("div"), { className: clase }); x.append(...h); return x; };
+  const l = Object.assign(document.createElement("canvas"), { width: foto.width, height: foto.height }), marco = nuevo("marco"), foco = nuevo("foco"), caja = nuevo("puntos", nuevo("toda", l, foco), marco); let c = [...corte], toma = null;
+  l.getContext("2d").drawImage(foto, 0, 0);
+  const ow = foto.width, oh = foto.height, e0 = sitio.w / (c[2] * ow), e = Math.min(e0 * Math.max(1, 260 / Math.max(sitio.w, sitio.h)), libre.w / ow, libre.h / oh), W = ow * e, H = oh * e, en = (v, a, b) => Math.max(a, Math.min(b, v));
+  const x0 = en(sitio.x + sitio.w / 2 - (c[0] + c[2] / 2) * W, libre.x, libre.x + libre.w - W), y0 = en(sitio.y + sitio.h / 2 - (c[1] + c[3] / 2) * H, libre.y, libre.y + libre.h - H);
+  Object.assign(caja.style, { left: `${x0}px`, top: `${y0}px`, width: `${W}px`, height: `${H}px` });
+  const ver = () => { for (const x of [marco, foco]) Object.assign(x.style, { left: `${c[0] * 100}%`, top: `${c[1] * 100}%`, width: `${c[2] * 100}%`, height: `${c[3] * 100}%` }); };
+  for (const [x, y] of [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]]) { const q = nuevo("punto"); q.dataset.x = x; q.dataset.y = y; Object.assign(q.style, { left: `${(x + 1) * 50}%`, top: `${(y + 1) * 50}%`, cursor: x && y ? (x === y ? "nwse-resize" : "nesw-resize") : x ? "ew-resize" : "ns-resize" }); marco.append(q); }
+  if (alGirar) {
+    const g = nuevo("girar"), centro = () => { const r = marco.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }, dice = nuevo("grados"); let de = null, d = 0; g.title = "Girar"; g.setAttribute("role", "button"); g.setAttribute("aria-label", "Girar la foto"); marco.append(g);
+    g.addEventListener("pointerdown", (ev) => { ev.preventDefault(); ev.stopPropagation(); g.setPointerCapture(ev.pointerId); const [a, b] = centro(); de = { a, b, t: Math.atan2(ev.clientY - b, ev.clientX - a), x: ev.clientX, y: ev.clientY, mueve: false }; d = 0; });
+    g.addEventListener("pointermove", (ev) => {
+      ev.stopPropagation(); if (!de) return; if (!de.mueve && Math.hypot(ev.clientX - de.x, ev.clientY - de.y) < 5) return; de.mueve = true;
+      d = ((Math.atan2(ev.clientY - de.b, ev.clientX - de.a) - de.t) * 180 / Math.PI + 540) % 360 - 180; const r = Math.round(d / 90) * 90; d = Math.abs(d - r) < 2 ? r : Math.round(d * 2) / 2;
+      caja.classList.add("girando"); l.style.transformOrigin = `${(c[0] + c[2] / 2) * 100}% ${(c[1] + c[3] / 2) * 100}%`; l.style.transform = `rotate(${d}deg)`; dice.textContent = `${d}°`; if (!dice.isConnected) marco.append(dice);
     });
-    l.addEventListener("pointermove", (ev) => {
-      if (!toma) return; const [px, py] = donde(ev), dx = px - toma.px, dy = py - toma.py; let [a, b, w, h] = toma.c, f = a + w, g = b + h; const en = (v, m, n) => Math.max(m, Math.min(n, v));
-      if (!toma.x && !toma.y) { a = en(a + dx, 0, l.width - w); b = en(b + dy, 0, l.height - h); c = [a, b, w, h]; }
-      else { if (toma.x < 0) a = en(a + dx, 0, f - 20); if (toma.x > 0) f = en(f + dx, a + 20, l.width); if (toma.y < 0) b = en(b + dy, 0, g - 20); if (toma.y > 0) g = en(g + dy, b + 20, l.height); c = [a, b, f - a, g - b]; }
-      pintar();
-    });
-    for (const t of ["pointerup", "pointercancel"]) l.addEventListener(t, () => { toma = null; });
-    const fin = (r) => { d.close(); d.remove(); listo(r); };
-    girar.onclick = async () => { const o = el("canvas", { width: img.height, height: img.width }), y = o.getContext("2d"); y.translate(o.width, 0); y.rotate(Math.PI / 2); y.drawImage(img, 0, 0); cambio = true; poner(await createImageBitmap(o)); };
-    volver.onclick = () => { cambio = true; poner(original); }; volver.hidden = !original || original === foto; quitar.onclick = () => fin({ quitar: true });
-    usar.onclick = async () => {
-      const [a, b, w, h] = c.map((n) => Math.round(n / e)), entera = w >= img.width - 2 && h >= img.height - 2, n = parseInt(cuantas.value, 10);
-      fin({ img: entera ? (cambio ? img : undefined) : await createImageBitmap(img, a, b, Math.min(w, img.width - a), Math.min(h, img.height - b)), copias: n > 0 ? Math.min(n, 500) : null });
-    };
-    d.addEventListener("cancel", (ev) => { ev.preventDefault(); fin(null); });
-    d.append(el("p", { textContent: "Jalá las orillas para quitar lo que sobra." }), l, el("div", { className: "botones" }, ...(copias === undefined ? [] : [el("label", {}, "Copias", cuantas)]), girar, volver, quitar, usar));
-    document.body.append(d); d.showModal(); poner(foto); usar.focus();
+    g.addEventListener("pointerup", (ev) => { ev.stopPropagation(); if (!de) return; const n = de.mueve ? d : 90; de = null; if (n) alGirar(n); }); g.addEventListener("pointercancel", () => { de = null; });
+  }
+  marco.addEventListener("pointerdown", (ev) => { ev.preventDefault(); marco.setPointerCapture(ev.pointerId); toma = { x: ev.clientX, y: ev.clientY, c: [...c], a: +(ev.target.dataset.x || 0), b: +(ev.target.dataset.y || 0), punto: ev.target !== marco }; });
+  marco.addEventListener("pointermove", (ev) => {
+    if (!toma) return; const dx = (ev.clientX - toma.x) / W, dy = (ev.clientY - toma.y) / H, mx = Math.min(.9, 16 / W), my = Math.min(.9, 16 / H); let [x, y, w, h] = toma.c, f = x + w, g = y + h;
+    if (!toma.punto) { x = en(x + dx, 0, 1 - w); y = en(y + dy, 0, 1 - h); c = [x, y, w, h]; return ver(); } // de en medio se mueve el recorte entero
+    if (toma.a < 0) x = en(x + dx, 0, f - mx); if (toma.a > 0) f = en(f + dx, x + mx, 1); if (toma.b < 0) y = en(y + dy, 0, g - my); if (toma.b > 0) g = en(g + dy, y + my, 1); c = [x, y, f - x, g - y]; ver();
   });
+  for (const t of ["pointerup", "pointercancel"]) marco.addEventListener(t, () => { if (toma && String(toma.c) !== String(c)) alSoltar(c); toma = null; });
+  ver(); document.body.append(caja); return { caja, x: x0, y: y0, w: W, h: H, quitar: () => caja.remove(), poner: (n) => { c = [...n]; ver(); } };
 }
 
 /** `hojas`: [{ cm: [ancho, alto], px: [ancho, alto], blob }] con cada página en JPEG. */
@@ -208,7 +217,7 @@ export async function imprimir(hojas) {
 
 const formulario = globalThis.document?.getElementById("armar");
 if (formulario) {
-  const $ = (id) => document.getElementById(id), crear = (e, mas = {}) => Object.assign(document.createElement(e), mas), campos = formulario.elements, fotos = []; // { img, original, copias, medida }: `medida` solo si esa foto lleva un tamaño distinto
+  const $ = (id) => document.getElementById(id), crear = (e, mas = {}) => Object.assign(document.createElement(e), mas), campos = formulario.elements, fotos = []; // { base, giro, original (ya girada), corte, img (lo que se imprime), copias, medida }: `medida` solo si esa foto lleva un tamaño distinto
   let plan = null, turno = 0, manda = ""; // `manda`: qué medida escribió la persona, para no pisarla al calcular la otra
   const num = (n, a, b, si) => { const v = parseFloat(String(campos[n].value).replace(",", ".")); return Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : si; };
   const poner = (n, v) => { const x = [...campos[n]].find((y) => y.value === String(v)); if (x) x.checked = true; return !!x; };
@@ -243,7 +252,7 @@ if (formulario) {
   const mostrar = () => {
     const o = opciones(), mio = ++turno, hay = fotos.length > 0, lista = $("hojas"), papel = formulario.querySelector("[name=papel]:checked + span").textContent.toLowerCase();
     formulario.dataset.modo = o.modo; plan = null; $("problema").textContent = ""; campos.por.placeholder = o.por; lista.replaceChildren();
-    if (hay) try { plan = acomodar(fotos.map((f) => ({ r: f.img.width / f.img.height, medida: o.modo === "medida" ? f.medida : null, copias: f.copias ?? cuantas() ?? (o.modo === "varias" && fotos.length === 1 ? o.por : 1) })), o); } catch (e) { $("problema").textContent = e.message; }
+    if (hay) try { plan = acomodar(fotos.map((f) => ({ r: f.img.width / f.img.height, medida: o.modo === "medida" ? f.medida : null, fijo: f.giro !== 0, copias: f.copias ?? cuantas() ?? (o.modo === "varias" && fotos.length === 1 ? o.por : 1) })), o); } catch (e) { $("problema").textContent = e.message; }
     for (const id of ["imprimir", "bajar"]) $(id).disabled = !plan;
     $("resumen").textContent = !plan ? "" : o.modo === "poster" ? `Póster de ${cm(plan.final[0])} × ${cm(plan.final[1])} cm, ${total(plan.hojas.length, "hoja", "hojas")} ${papel}`
       : `${total(plan.hojas.reduce((n, q) => n + q.length, 0), "foto", "fotos")} en ${total(plan.hojas.length, "hoja", "hojas")} ${papel}`;
@@ -256,17 +265,29 @@ if (formulario) {
     plan.hojas.slice(0, 64).forEach((h) => { const l = crear("canvas"); l.setAttribute("role", "img"); l.setAttribute("aria-label", "Vista previa de la hoja"); lista.append(l); requestAnimationFrame(() => mio === turno && pintar(l, h, o, plan.hojas.length > 6 ? 40 : 75, true));
       l.addEventListener("click", (e) => { // qué foto tocó
         const r = l.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * plan.w, y = (e.clientY - r.top) / r.height * plan.h, q = h.find((p) => { const [a, b, w, z] = p.ventana || [p.x, p.y, p.w, p.h]; return x >= a && x <= a + w && y >= b && y <= b + z; });
-        e.stopPropagation(); if (q) abrirMenu(fotos[q.f], e.clientX, e.clientY); else cerrarMenu();
+        e.stopPropagation(); if (!q) return cerrarMenu();
+        const k = r.width / plan.w, v = o.modo === "poster" ? [0, 0, plan.w, plan.h] : [q.x, q.y, q.w, q.h], s = { x: r.left + v[0] * k, y: r.top + v[1] * k, w: v[2] * k, h: v[3] * k }, f = fotos[q.f];
+        if (q.giro || o.modo === "poster" || o.llenar) { const p = f.img.width / f.img.height, [a, b] = cabe(p, s.w, s.h); Object.assign(s, { x: s.x + (s.w - a) / 2, y: s.y + (s.h - b) / 2, w: a, h: b }); }
+        corta?.quitar(); abrirMenu(f, s);
       }); });
   };
 
   // -- lo que se le puede hacer a una foto: sale al tocarla, en la hoja o en la lista --
   const menu = $("menu-foto"), suyos = Object.fromEntries(["alto", "ancho", "copias"].map((n) => [n, $(`f-${n}`)]));
   const llenarMenu = (menos) => { const m = mide(tocada); if (m) for (const [n, v] of [["ancho", m[0]], ["alto", m[1]]]) if (n !== menos) suyos[n].value = cm(v); if (menos !== "copias") suyos.copias.value = tocada.copias ?? cuantas() ?? ""; };
-  const cerrarMenu = () => { if (menu.hidden) return; menu.hidden = true; tocada = null; mostrar(); };
-  const abrirMenu = (f, x, y) => {
-    tocada = f; mostrar(); menu.hidden = false; menu.classList.toggle("en-poster", campos.modo.value === "poster"); $("f-todas").hidden = fotos.length < 2; llenarMenu();
-    menu.style.left = `${Math.max(8, Math.min(x + 12, innerWidth - menu.offsetWidth - 8))}px`; menu.style.top = `${Math.max(8, Math.min(y - 20, innerHeight - menu.offsetHeight - 8))}px`;
+  let corta = null; // los puntos para recortar, mientras hay una foto tocada
+  const cerrarMenu = () => { if (menu.hidden) return; menu.hidden = true; corta?.quitar(); corta = null; tocada = null; mostrar(); };
+  const ponerPuntos = (sitio) => {
+    const f = tocada, celular = innerWidth < 640, aparte = celular ? 0 : menu.offsetWidth + 28; corta?.quitar();
+    corta = puntos(f.original, f.corte, sitio, celular ? { x: 14, y: 56, w: innerWidth - 28, h: innerHeight - menu.offsetHeight - 86 } : { x: 14, y: 56, w: innerWidth - 28 - aparte, h: innerHeight - 70 },
+      async (c) => { f.corte = c; f.img = await pedazo(f.original, c); listar(); llenarMenu(); $("f-entera").hidden = false; }, girar);
+    if (celular) return menu.removeAttribute("style"); // en el celular el menú va fijo abajo
+    const cabeDer = corta.x + corta.w + 14 + menu.offsetWidth < innerWidth - 8, x = cabeDer ? corta.x + corta.w + 14 : corta.x - menu.offsetWidth - 14;
+    menu.style.left = `${Math.max(8, x)}px`; menu.style.top = `${Math.max(8, Math.min(corta.y, innerHeight - menu.offsetHeight - 8))}px`;
+  };
+  /** `sitio`: dónde está en pantalla la foto que se tocó. */
+  const abrirMenu = (f, sitio) => {
+    tocada = f; mostrar(); menu.hidden = false; menu.classList.toggle("en-poster", campos.modo.value === "poster"); $("f-todas").hidden = fotos.length < 2; $("f-entera").hidden = f.img === f.original; llenarMenu(); ponerPuntos(sitio);
   };
   /** Pasa a trabajar en centímetros sin que las demás cambien de tamaño. */
   const enCm = () => { if (campos.modo.value === "medida") return; const m = mide(fotos.find((f) => f !== tocada) || tocada); poner("modo", "medida"); campos.medidas.value = ""; manda = "alto"; campos.alto.value = m ? cm(m[1]) : 10; };
@@ -274,27 +295,34 @@ if (formulario) {
     e.stopPropagation(); const v = parseFloat(suyos[n].value.replace(",", ".")); if (!tocada || !(v >= .5)) return; enCm(); tocada.medida = { [n]: Math.min(v, 200) }; mostrar(); llenarMenu(n);
   });
   suyos.copias.addEventListener("input", (e) => { e.stopPropagation(); if (!tocada) return; const v = parseInt(suyos.copias.value, 10); tocada.copias = v > 0 ? Math.min(v, 500) : null; listar(); });
-  $("f-recortar").addEventListener("click", async () => { const f = tocada; menu.hidden = true; const r = await recortar(f.img, { original: f.original }); tocada = null; if (r?.quitar) fotos.splice(fotos.indexOf(f), 1); else if (r?.img) f.img = r.img; listar(); });
+  const sitioDe = () => ({ x: corta.x + tocada.corte[0] * corta.w, y: corta.y + tocada.corte[1] * corta.h, w: tocada.corte[2] * corta.w, h: tocada.corte[3] * corta.h });
+  $("f-entera").addEventListener("click", () => { const f = tocada, antes = sitioDe(); Object.assign(f, { corte: [0, 0, 1, 1], giro: 0, original: f.base, img: f.base }); $("f-entera").hidden = true; listar(); llenarMenu(); ponerPuntos(antes); });
+  const girar = async (d) => {
+    const f = tocada, antes = sitioDe(), k = corta.w / f.original.width, { width: ow, height: oh } = f.original; f.giro = (f.giro + d + 360) % 360; f.original = await girada(f.base, f.giro);
+    f.corte = corteGirado(f.corte, d, ow, oh, f.original.width, f.original.height); f.img = await pedazo(f.original, f.corte); if (Math.round(d / 90) % 2 && f.medida) f.medida = f.medida.alto ? { ancho: f.medida.alto } : { alto: f.medida.ancho };
+    const w = f.corte[2] * f.original.width * k, h = f.corte[3] * f.original.height * k; $("f-entera").hidden = false; listar(); llenarMenu(); ponerPuntos({ x: antes.x + (antes.w - w) / 2, y: antes.y + (antes.h - h) / 2, w, h });
+  };
+  $("f-girar").addEventListener("click", () => girar(90));
   $("f-todas").addEventListener("click", () => { // todas a la medida de esta
     const m = mide(tocada), d = tocada.medida || (m && { alto: cm(m[1]) }); if (!d) return; poner("modo", "medida"); campos.medidas.value = ""; for (const f of fotos) f.medida = null; [manda] = Object.keys(d); campos.alto.value = campos.ancho.value = ""; campos[manda].value = d[manda]; cerrarMenu();
   });
-  $("f-quitar").addEventListener("click", () => { fotos.splice(fotos.indexOf(tocada), 1); menu.hidden = true; tocada = null; listar(); });
+  $("f-quitar").addEventListener("click", () => { fotos.splice(fotos.indexOf(tocada), 1); cerrarMenu(); listar(); });
   $("f-listo").addEventListener("click", cerrarMenu);
-  document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !menu.contains(e.target) && !e.target.closest("#hojas canvas, .mini")) cerrarMenu(); });
+  document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !menu.contains(e.target) && !e.target.closest("#hojas canvas, .mini, .puntos")) cerrarMenu(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" || (e.key === "Enter" && menu.contains(e.target) && e.target.matches("input"))) { if (!menu.hidden) e.preventDefault(); cerrarMenu(); } });
 
   const listar = () => {
     $("fotos").replaceChildren(...fotos.map((f) => {
       const b = crear("button", { type: "button", className: "mini" }), l = crear("canvas", { width: 144, height: 144 }), x = l.getContext("2d"), e = Math.min(144 / f.img.width, 144 / f.img.height);
       x.imageSmoothingQuality = "high"; x.drawImage(f.img, (144 - f.img.width * e) / 2, (144 - f.img.height * e) / 2, f.img.width * e, f.img.height * e); b.setAttribute("aria-label", "Recortar esta foto o cambiarle el tamaño"); b.append(l); if (f.copias) b.append(crear("b", { textContent: `×${f.copias}` }));
-      b.addEventListener("click", () => { const r = b.getBoundingClientRect(); abrirMenu(f, r.left, r.bottom + 28); }); return b;
+      b.addEventListener("click", () => { const l = $("hojas").getBoundingClientRect(), p = f.img.width / f.img.height, [w, h] = cabe(p, Math.min(l.width, 340), 340); corta?.quitar(); abrirMenu(f, { x: l.left + (l.width - w) / 2, y: Math.max(20, l.top) + 20, w, h }); }); return b;
     })); $("tocar").hidden = !fotos.length; mostrar();
   };
   const agregar = async (archivos) => {
     let malo = "";
     for (const a of archivos) {
       if (fotos.length >= 30) { malo = "Son 30 fotos como máximo."; break; }
-      try { const img = await createImageBitmap(a); fotos.push({ img, original: img, copias: null }); } catch { malo = /pdf|word|officedocument/.test(a.type) ? "Aquí van fotos. Los PDF y Word se abren y se imprimen solos." : "Esa imagen no se pudo abrir. Guardala como JPG o PNG."; }
+      try { const img = await createImageBitmap(a); fotos.push({ img, base: img, giro: 0, original: img, corte: [0, 0, 1, 1], copias: null }); } catch { malo = /pdf|word|officedocument/.test(a.type) ? "Aquí van fotos. Los PDF y Word se abren y se imprimen solos." : "Esa imagen no se pudo abrir. Guardala como JPG o PNG."; }
     }
     listar(); if (malo) $("problema").textContent = malo;
   };

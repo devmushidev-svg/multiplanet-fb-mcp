@@ -85,7 +85,7 @@ export function medidas(lee, forma, ancho, cuantas) {
 const formulario = globalThis.document?.getElementById("topper");
 if (formulario) {
   const $ = (id) => document.getElementById(id), crear = (e, mas = {}) => Object.assign(document.createElement(e), mas), campos = formulario.elements;
-  const { PAPEL, bajar, imprimir, ocupar, recortar, traer } = await import(formulario.dataset.hoja);
+  const { PAPEL, bajar, imprimir, ocupar, pedazo: cortada, puntos, traer } = await import(formulario.dataset.hoja);
   const nombres = { pacifico: "Pacifico", lobster: "Lobster", "luckiest-guy": "Luckiest Guy", "great-vibes": "Great Vibes", fredoka: "Fredoka", chewy: "Chewy" };
   await Promise.all(formulario.dataset.letras.split(" ").map((u) => { const f = new FontFace(nombres[u.match(/([\w-]+)\.woff2/)[1]], `url(${u})`); document.fonts.add(f); return f.load(); })).catch(() => {});
 
@@ -203,7 +203,12 @@ if (formulario) {
   let todas = []; // las fotos que llegaron juntas
   const sacarTodas = con($("sacar"), async () => { $("resumen").textContent = ""; $("hojas").hidden = true; ocupar([0, "Viendo qué figuras trae la foto…", "Tarda unos 20 segundos"], [5, "Sacando las figuras, una por una…", "Tarda unos 20 segundos"], [22, "Terminando…", "Trae varias figuras"]); if (todas.length < 2) return sacar(); for (const [i, f] of todas.entries()) { await poner(f, i > 0); await sacar(i > 0); } });
   $("sacar").addEventListener("click", sacarTodas); $("empezar").addEventListener("click", () => { $("empezar").hidden = true; recibir(todas); });
-  $("foto-topper").addEventListener("click", async () => { const r = await recortar(foto); if (r?.img) { await recibir([r.img]); } });
+  $("foto-topper").addEventListener("click", () => { // los puntos salen sobre la foto; al tocar afuera se saca de nuevo con lo que quedó
+    const de = foto, r = $("hojas").getBoundingClientRect(), e = Math.min(1, 420 / Math.max(de.width, de.height)), w = de.width * e, h = de.height * e; let c = null;
+    const x = puntos(de, [0, 0, 1, 1], { x: r.left + (r.width - w) / 2, y: Math.max(20, r.top + 20), w, h }, { x: 14, y: 14, w: innerWidth - 28, h: innerHeight - 28 }, (n) => { c = n; });
+    const fin = async (ev) => { if (ev.type === "keydown" ? !/^(Escape|Enter)$/.test(ev.key) : x.caja.contains(ev.target)) return; removeEventListener("pointerdown", fin, true); removeEventListener("keydown", fin, true); x.quitar(); if (c && ev.key !== "Escape") recibir([await cortada(de, c)]); };
+    addEventListener("pointerdown", fin, true); addEventListener("keydown", fin, true);
+  });
   $("juntas")?.addEventListener("click", con($("juntas"), () => juntas()));
   $("blanca").addEventListener("click", con($("blanca"), async () => usar(foto)));
   const apuntar = () => { const n = $("personaje").value.trim(); $("google").href = `https://www.google.com/search?udm=2${n ? `&q=${encodeURIComponent(`${n} png`)}` : ""}`; };
