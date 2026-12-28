@@ -59,27 +59,6 @@ for (const h of document.querySelectorAll(".hoja-agente")) h.addEventListener("t
 });
 // Al volver con «atrás» el formulario tiene que servir de nuevo.
 addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
-// Escoger fotos de un chat: la misma foto sale en la conversación y al lado, así que se marcan juntas. Al haber una, aparecen las opciones.
-const caja = document.querySelector(".escogidas");
-if (caja) {
-  const casillas = [...document.querySelectorAll(".escoge")], puestas = () => [...new Set(casillas.filter((x) => x.checked).map((x) => x.value))];
-  const poner = () => {
-    const f = puestas(), n = f.length; caja.hidden = !n; caja.querySelector("b").textContent = n === 1 ? "1 foto escogida" : `${n} fotos escogidas`;
-    for (const a of caja.querySelectorAll("[data-a]")) {
-      const pedido = a.dataset.a.includes("?"), q = new URLSearchParams(f.map((x) => ["foto", pedido ? x.split("/").pop() : x])); a.href = a.dataset.a + (pedido ? "&" : "#") + q + (pedido ? "#llenar" : ""); a.hidden = a.dataset.a.endsWith("topper") && n > 1;
-    }
-    for (const t of document.querySelectorAll(".todas")) t.textContent = [...t.closest("li").querySelectorAll(".escoge")].every((x) => x.checked) ? "Quitar todas" : `Escoger las ${t.closest("li").querySelectorAll(".escoge").length}`;
-  };
-  document.addEventListener("change", (e) => { if (!e.target.matches(".escoge")) return; for (const x of casillas) if (x.value === e.target.value) x.checked = e.target.checked; poner(); });
-  document.addEventListener("click", (e) => {
-    const t = e.target.closest(".todas"), mias = t && [...t.closest("li").querySelectorAll(".escoge")].map((x) => x.value), si = t && !mias.every((v) => puestas().includes(v));
-    if (t) for (const x of casillas) if (mias.includes(x.value)) x.checked = si;
-    if (e.target.closest(".ninguna")) for (const x of casillas) x.checked = false;
-    if (e.target.closest(".bajar")) puestas().forEach((u, i) => setTimeout(() => Object.assign(document.createElement("a"), { href: u, download: `foto-${i + 1}.jpg` }).click(), i * 250));
-    if (t || e.target.closest(".ninguna")) poner();
-  });
-  poner();
-}
 // Respuestas listas: lo que va entre llaves se llena y el mensaje cambia mientras se escribe.
 for (const r of document.querySelectorAll(".respuesta")) {
   const globo = r.querySelector("[data-plantilla]"), copiar = r.querySelector("[data-copiar]"), abrir = r.querySelector("a.wa"), huecos = r.querySelectorAll("[data-hueco]");

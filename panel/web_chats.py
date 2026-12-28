@@ -8,12 +8,13 @@ from pathlib import Path
 
 from starlette.background import BackgroundTask
 from starlette.requests import Request
-from starlette.responses import FileResponse
+from starlette.responses import FileResponse, JSONResponse
 
 from . import agenda
 from .chats import Chats
 from .datos import Conflicto, NoExiste
 from .escucha import Escucha
+from .ia import IA
 from .vistas_chats import VistasChats
 from .web import Sitio, ir, pagina
 
@@ -27,7 +28,7 @@ AVISOS = {
 }
 
 
-def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats) -> None:
+def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia: IA) -> None:
     ruta = sitio.ruta
 
     def aviso_de(request: Request):
@@ -53,6 +54,28 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats) ->
             return ir("/panel/chats", "descartado")
         chats.ya_esta(id)
         return ir("/panel/chats", "ya")
+
+    @ruta("/panel/chats/{id:int}/leer", ["POST"], maximo=10_000)
+    async def chat_leer(request: Request, sesion, form):
+        """Qué hay que hacer según la conversación. Lo pide trabajo.js; si ya se leyó y no hay nada nuevo, contesta lo guardado."""
+        id = request.path_params["id"]
+        t = chats.trabajo(chats.chat(id))
+        try:
+            if not (r := chats.leido(id, t["lineas"])):
+                r = await ia.pedido("\n".join(t["lineas"]))
+                chats.guardar_leido(id, t["lineas"], r)
+        except Conflicto as e:
+            return JSONResponse({"error": str(e)}, 409)
+        return JSONResponse({"pedido": r})
+
+    @ruta("/panel/chats/documento/{id:int}", ["GET"])
+    async def chat_documento(request, sesion):
+        archivo, nombre = chats.papel(request.path_params["id"])
+        with archivo.open("rb") as f:
+            es_pdf = f.read(5) == b"%PDF-"
+        # solo el PDF se abre en el navegador; lo demás se baja, para que nada de afuera corra dentro del panel
+        return FileResponse(archivo, media_type="application/pdf" if es_pdf else "application/octet-stream", filename=nombre,
+                            content_disposition_type="inline" if es_pdf else "attachment", headers={"Cache-Control": "no-store"})
 
     @ruta("/panel/chats/foto/{sha}", ["GET"])
     async def chat_foto(request, sesion):

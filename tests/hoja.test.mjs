@@ -30,9 +30,15 @@ test("medidas exactas", () => {
   const q = acomodar([{ r: 1, copias: 9 }], { ...base, modo: "medida", medidas: leerMedidas("10x15cm") });
   revisar(q);
   assert.equal(q.hojas.flat().length, 9);
-  assert.ok(q.hojas.flat().every((a) => Math.min(a.w, a.h) === 10 && Math.max(a.w, a.h) === 15));
+  assert.ok(q.hojas.flat().every((a) => a.w === 10 && a.h === 10)); // una cuadrada en 10 × 15 no se corta ni se estira
+  for (const [dice, r, w, h] of [["9 alto", 0.5, 4.5, 9], ["9 cm de alto", 0.5, 4.5, 9], ["5 ancho", 0.5, 5, 10], ["10x15", 1.5, 15, 10], ["10x15", 0.5, 7.5, 15]]) {
+    const [a] = acomodar([{ r, copias: 1 }], { ...base, modo: "medida", medidas: leerMedidas(dice) }).hojas[0], [x, y] = [a.w, a.h].sort((m, n) => m - n), [i, j] = [w, h].sort((m, n) => m - n);
+    assert.ok(Math.abs(x - i) < 1e-9 && Math.abs(y - j) < 1e-9, dice);
+  }
+  const lleno = acomodar([{ r: 1, copias: 1 }], { ...base, modo: "medida", llenar: true, medidas: leerMedidas("10x15") }).hojas[0][0]; // solo si la persona lo pide
+  assert.deepEqual([lleno.w, lleno.h].sort((a, b) => a - b), [10, 15]);
   assert.throws(() => acomodar([{ r: 1, copias: 1 }], { ...base, modo: "medida", medidas: leerMedidas("23") }), /23 cm no cabe/);
-  assert.throws(() => acomodar([{ r: 1, copias: 1 }], { ...base, modo: "medida" }), /Escribí las medidas/);
+  assert.throws(() => acomodar([{ r: 1, copias: 1 }], { ...base, modo: "medida" }), /alto o el ancho/);
 });
 
 test("póster: cada hoja sigue donde quedó la otra", () => {
@@ -53,6 +59,8 @@ test("entiende los mensajes como los escriben", () => {
     "16 14 12 10 8": { medidas: "16 14 12 10 8" },
     "14 12 10 8 cm": { medidas: "14 12 10 8" },
     "14 CM el tamaño porfa": { medidas: "14" },
+    "la quiero de 9 cm de alto": { medidas: "9 alto" },
+    "9 de alto por 5 de ancho": { medidas: "5x9" },
     "tamaño 50 cm x 25 cm": { medidas: "50x25" },
     "Es 6X8 en pulgadas": { medidas: "15.2x20.3" },
     "Dos copias a color tamaño carta": { copias: 2, color: "Color", papel: "carta" },

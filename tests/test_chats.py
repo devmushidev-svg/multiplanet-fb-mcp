@@ -19,6 +19,7 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 
 from panel import agenda, demo, documentos
+from panel.ia import IA
 from panel.chats import Chats, es_despedida, tapar
 from panel.datos import Conflicto
 from panel.escucha import CAMINO, Escucha
@@ -487,7 +488,7 @@ def test_chats_en_tres_columnas(web, vivos):
     vivos.recibir(recien("t1", type="text", text={"body": "Primero"}, de="50400000001"))
     vivos.recibir(recien("t2", type="text", text={"body": "<b>Segundo</b>"}, de="50400000002"))
     lista = web.get("/panel/chats").text  # la lista abre de una vez el que más espera
-    assert "2 esperan respuesta" in lista and "Contestar en WhatsApp" in lista and "Fotos y documentos" in lista
+    assert "2 esperan respuesta" in lista and "Contestar en WhatsApp" in lista and "Lo que pidió" in lista
     assert len(re.findall(r'class="fila-chat[^"]*" aria-current="true"', lista)) == 1 and "<b>Segundo</b>" not in lista
     buscado = web.get("/panel/chats?q=Primero").text
     assert "Elegí un chat" in buscado and buscado.count("fila-chat") == 1
@@ -505,7 +506,56 @@ def test_las_fotos_seguidas_salen_juntas_y_se_escogen(web, vivos):
     foto("h1", 27, caption="Esta con texto va sola")
     id = vivos.recientes()[0]["id"]
     html = web.get(f"/panel/chats/{id}").text
-    assert html.count('class="album suyo"') == 1 and "Escoger las 3" in html and "Pasar a texto" in html
+    assert html.count('class="album suyo"') == 1 and "Escoger las 3" in html and "Transcribir" in html
     una, ajena = hashlib.sha256(b"g1").hexdigest(), "0" * 64
     html = web.get(f"/panel/pedidos/nuevo?chat={id}&foto={una}&foto={ajena}").text  # solo las escogidas, y que sean de ese chat
     assert html.count('name="foto_chat"') == 1 and una in html and ajena not in html
+
+
+def test_lee_la_conversacion_reciente_y_no_vuelve_a_preguntar(web, vivos, monkeypatch):
+    for i, (hace, texto) in enumerate(((60 * 30, "Pedido viejo de ayer"), (20, "me imprime esto"), (15, "10 por 15"), (14, "mi cuenta es 1234567890123"))):
+        vivos.recibir(recien(f"c{i}", hace=hace, de="50400000001", type="text", text={"body": texto}))
+    id = vivos.recientes()[0]["id"]
+    t = vivos.trabajo(vivos.chat(id))
+    assert t["lineas"] == ["Cliente: me imprime esto", "Cliente: 10 por 15", "Cliente: mi cuenta es [número tapado]"] and t["del_cliente"]
+    veces = []
+
+    async def pedido(self, dicho):
+        veces.append(dicho)
+        return {"accion": "imprimir", "detalle": "Foto <b>de</b> 10 x 15", "tipo": "impresion", "datos": {}}
+    monkeypatch.setattr(IA, "pedido", pedido)
+    for _ in range(2):
+        r = web.enviar(f"/panel/chats/{id}/leer")
+        assert r.json()["pedido"]["accion"] == "imprimir"
+    assert len(veces) == 1  # nada nuevo: contesta lo guardado
+    html = web.get(f"/panel/chats/{id}").text
+    assert "Solo imprimir" in html and "data-lee=" in html and "<b>de</b>" not in html
+    vivos.recibir(recien("c9", hace=1, de="50400000001", type="text", text={"body": "mejor 6"}))
+    web.enviar(f"/panel/chats/{id}/leer")
+    assert len(veces) == 2 and "mejor 6" in veces[1]
+    assert web.post(f"/panel/chats/{id}/leer").status_code == 403
+
+
+def test_el_equipo_no_abre_los_documentos_de_los_chats(equipo, vivos):  # noqa: F811
+    vivos.recibir(recien("d1", de="50400000001", type="document", document={"id": "media1", "filename": "guía.pdf"}))
+    vivos.guardar_archivo({"id": 1, "tipo": "document"}, b"%PDF-1.4 falso")
+    assert equipo.get("/panel/chats/documento/1").status_code == 303 and equipo.enviar("/panel/chats/1/leer").status_code == 403
+
+
+def test_el_dueno_abre_el_pdf_y_lo_demas_solo_se_baja(web, vivos):
+    ids = {}
+    for id, nombre, datos in (("d1", "guía.pdf", b"%PDF-1.4 falso"), ("d2", "malo.html", b"<script>alert(1)</script>")):
+        vivos.recibir(recien(id, de="50400000001", type="document", document={"id": f"media{id}", "filename": nombre}))
+        with vivos._conexion() as cx:
+            ids[id] = dict(cx.execute("SELECT id, tipo FROM mensajes WHERE wamid=?", (id,)).fetchone())
+        vivos.guardar_archivo(ids[id], datos)
+    pdf, otro = (web.get(f"/panel/chats/documento/{ids[k]['id']}") for k in ("d1", "d2"))
+    assert pdf.headers["content-type"] == "application/pdf" and pdf.headers["content-disposition"].startswith("inline") and pdf.content == b"%PDF-1.4 falso"
+    assert otro.headers["content-type"] == "application/octet-stream" and otro.headers["content-disposition"].startswith("attachment")
+    chat = vivos.recientes()[0]["id"]
+    assert "Abrir e imprimir" in web.get(f"/panel/chats/{chat}").text
+    with vivos.tx() as cx:
+        vivos._borrar(cx, "d1")
+    assert web.get(f"/panel/chats/documento/{ids['d1']['id']}").status_code == 404  # si el cliente lo borró, aquí tampoco se abre
+    vivos.borrar_todo()
+    assert not list(vivos.papeles.iterdir())

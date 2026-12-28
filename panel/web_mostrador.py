@@ -29,6 +29,10 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ia: IA, chats: Chats | None = None
     async def mostrador(request, sesion):
         return pagina(ver.tablero(sesion, aviso_de(request)))
 
+    @ruta("/panel/trabajo", ["GET"], equipo=True)
+    async def trabajo(request, sesion):
+        return pagina(ver.trabajo(sesion, ia.lista()))
+
     @ruta("/panel/hoja", ["GET"], equipo=True)
     async def hoja(request, sesion):
         return pagina(ver.hoja(sesion))
@@ -64,7 +68,7 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ia: IA, chats: Chats | None = None
         escrito = str(form.get("texto", ""))
         if not escrito.strip():
             return pagina(ver.texto(sesion, ia.lista(), "", ("error", "Todavía no hay nada escrito.")), 409)
-        return Response(a_word(escrito, form.get("titulo") == "1"), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        return Response(a_word(escrito), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         headers={"Content-Disposition": 'attachment; filename="texto.docx"'})
 
     @ruta("/panel/ia/hacer", ["POST"], equipo=True, maximo=MAX_FOTO + 100_000)

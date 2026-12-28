@@ -107,12 +107,12 @@ _PARTES = {  # pestañas dentro de una sección: (clave, nombre, ruta, clase)
     "publicaciones": (("publicaciones", "Lista", "/panel/borradores", ""), ("calendario", "Calendario", "/panel/calendario", ""),
                       ("resultados", "Resultados", "/panel/resultados", "")),
     "pedidos": (("pedidos", "Pedidos", "/panel/pedidos", ""), ("chats", "Chats", "/panel/chats", "")),
-    "hoja": (("hoja", "Fotos y pósters", "/panel/hoja", ""), ("topper", "Toppers y figuras", "/panel/topper", ""),
-             ("texto", "Foto a texto", "/panel/texto", "")),
+    "hoja": (("trabajo", "Trabajo nuevo", "/panel/trabajo", ""), ("hoja", "Imprimir", "/panel/hoja", ""), ("topper", "Topper", "/panel/topper", ""),
+             ("texto", "Transcribir", "/panel/texto", "")),
     "chats": (("pedidos", "Pedidos", "/panel/pedidos", "solo-celular"), ("chats", "Chats", "/panel/chats", ""),
               ("aprendido", "Aprendido", "/panel/chats/aprendido", ""), ("conexion", "Conexión", "/panel/chats/conexion", "")),
 }
-_DENTRO = {"topper": "hoja", "texto": "hoja", "calendario": "publicaciones", "resultados": "publicaciones", "aprendido": "chats", "conexion": "chats"}
+_DENTRO = {"trabajo": "hoja", "topper": "hoja", "texto": "hoja", "calendario": "publicaciones", "resultados": "publicaciones", "aprendido": "chats", "conexion": "chats"}
 
 
 def enlace_hoja(fotos: list[str], dicho: str = "", a: str = "hoja", **mas: str) -> str:
@@ -141,7 +141,7 @@ class Marco:
                     ("resultados", "Resultados", "/panel/resultados", "solo-compu"),
                     ("agentes", "Agentes", "/panel/agentes", "")]
         if not sesion["dueno"]:  # quien atiende: solo lo que usa en el mostrador
-            return [("mostrador", "Mostrador", "/panel/mostrador", ""), ("hoja", "Armar hoja", "/panel/hoja", ""),
+            return [("mostrador", "Mostrador", "/panel/mostrador", ""), ("hoja", "Trabajo nuevo", "/panel/trabajo", ""),
                     ("calcular", "Calcular", "/panel/calcular", ""), ("respuestas", "Respuestas", "/panel/respuestas", "")]
         return [("pedidos", "Pedidos", "/panel/pedidos", ""), ("calcular", "Calcular", "/panel/calcular", ""),
                 ("chats", "Chats", "/panel/chats", "solo-compu")]
@@ -149,7 +149,7 @@ class Marco:
     def _crear(self, sesion: dict) -> Html:
         cosas = [("detalle", "Anotar pedido", "/panel/pedidos/nuevo")]
         if self._todo(sesion):
-            cosas += [("impresion", "Armar hoja para imprimir", "/panel/hoja"), ("topper", "Hacer un topper", "/panel/topper"), ("documento", "Pasar una foto a texto", "/panel/texto"), ("calcular", "Calcular impresión", "/panel/calcular"), ("productos", "Agregar producto", "/panel/productos#nuevo"),
+            cosas += [("impresion", "Trabajo nuevo", "/panel/trabajo"), ("calcular", "Calcular impresión", "/panel/calcular"), ("productos", "Agregar producto", "/panel/productos#nuevo"),
                       ("regla", "Enseñarles algo", "/panel/agentes#regla")]
         if len(cosas) == 1:
             return h("a", h("span", icono("mas"), class_="mas"), h("span", "Anotar", class_="dice"), href=cosas[0][2], class_="crear")

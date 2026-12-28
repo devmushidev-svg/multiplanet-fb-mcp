@@ -77,16 +77,16 @@ def activar(mcp, *, usuario: str, clave_hash: str, carpeta: Path, tz: ZoneInfo, 
     pedidos = Pedidos(carpeta, tz)
     acceso = Acceso(pedidos, usuario.strip(), clave_hash)
     chats = Chats(carpeta, tz)
-    escucha = Escucha(chats, enlace)
+    escucha, ia = Escucha(chats, enlace), IA(pedidos)
     mcp.custom_route(CAMINO, methods=["POST"], name="whatsapp_aviso", include_in_schema=False)(escucha.recibir)
     if not simulado and not publicar_de_verdad:
         # Los pedidos no tocan Facebook. Publicar de verdad se enciende aparte y a propósito.
         _log.warning("Panel: solo pedidos. Para publicar en Facebook desde el panel: PANEL_PUBLICAR=1.")
         sitio = web.Sitio(mcp, acceso, Marco(tz, pedidos.reloj, False, lambda: {"chats": len(chats.sin_responder())}), cookie_segura, enlace)
-        ver_chats = VistasChats(chats, sitio.vista, False)
+        ver_chats = VistasChats(chats, sitio.vista, False, ia.lista)
         web_pedidos.registrar(sitio, pedidos, ver_chats)
-        web_mostrador.registrar(sitio, pedidos, IA(pedidos), chats)
-        web_chats.registrar(sitio, chats, escucha, ver_chats)
+        web_mostrador.registrar(sitio, pedidos, ia, chats)
+        web_chats.registrar(sitio, chats, escucha, ver_chats, ia)
         _al_encender(mcp, pedidos, escucha)
         return Panel(pedidos, acceso, chats=chats, escucha=escucha)
     almacen = Almacen(carpeta, tz, simulado)
@@ -101,11 +101,11 @@ def activar(mcp, *, usuario: str, clave_hash: str, carpeta: Path, tz: ZoneInfo, 
         return {"publicaciones": almacen.conteos().get("pendiente", 0), "chats": len(chats.sin_responder())}
 
     sitio = web.Sitio(mcp, acceso, Marco(tz, almacen.reloj, True, avisos, simulado), cookie_segura, enlace)
-    ver_chats = VistasChats(chats, sitio.vista, True)
+    ver_chats = VistasChats(chats, sitio.vista, True, ia.lista)
     web_publicaciones.registrar(sitio, almacen, publicador, cola, pedidos, parse_fecha, enlace, medidor, ver_chats)
     web_pedidos.registrar(sitio, pedidos, ver_chats)
-    web_mostrador.registrar(sitio, pedidos, IA(pedidos), chats)
-    web_chats.registrar(sitio, chats, escucha, ver_chats)
+    web_mostrador.registrar(sitio, pedidos, ia, chats)
+    web_chats.registrar(sitio, chats, escucha, ver_chats, ia)
     herramientas.registrar(mcp, almacen, ruta_bandeja, parse_fecha, enlace)
     mcp._mcp_server.instructions = (mcp._mcp_server.instructions or "") + herramientas.INSTRUCCIONES
     _al_encender(mcp, pedidos, escucha, publicador, lambda: agentes.Puerta(cola, mcp.settings.transport_security, recibir_imagenes), medidor)

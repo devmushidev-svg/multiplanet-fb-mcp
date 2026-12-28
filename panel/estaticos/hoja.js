@@ -4,8 +4,11 @@ export const PAPEL = { carta: [21.59, 27.94], oficio: [21.59, 33.02], legal: [21
 const PEGA = 1; // lo que cada hoja del póster repite de la de al lado
 
 /** Lee «16 14 12» o «10x15». Un número solo es el lado más largo. */
-export const leerMedidas = (texto) => [...texto.replace(/,(?=\d)/g, ".").matchAll(/(\d+(?:\.\d+)?)\s*(?:cm)?\s*(?:[x×*]\s*(\d+(?:\.\d+)?))?/gi)]
-  .map(([, a, b]) => (b ? { w: +a, h: +b } : { lado: +a })).filter((m) => (m.lado ?? Math.min(m.w, m.h)) >= 0.5);
+export const leerMedidas = (texto) => {
+  const t = texto.toLowerCase().replace(/,(?=\d)/g, "."), uno = [...t.matchAll(/(\d+(?:\.\d+)?)\s*(?:cm\s*)?(?:de\s+)?(alto|ancho)/g)].map(([, n, cual]) => ({ [cual]: +n }));
+  const r = uno.length ? uno : [...t.matchAll(/(\d+(?:\.\d+)?)\s*(?:cm)?\s*(?:[x×*]\s*(\d+(?:\.\d+)?))?/g)].map(([, a, b]) => (b ? { w: +a, h: +b } : { lado: +a }));
+  return r.filter((m) => Math.min(...Object.values(m)) >= 0.5);
+};
 
 const NUMEROS = { un: 1, una: 1, uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, doce: 12, quince: 15, veinte: 20 };
 const N = `\\b(\\d{1,3}|${Object.keys(NUMEROS).join("|")})`, num = (x) => NUMEROS[x] ?? +x;
@@ -23,7 +26,9 @@ export function entender(texto) {
     if ((m = busca(`${N} (?:[a-z]+ ){0,3}?(?:por|en) (?:una |cada |la )?(?:sola |misma )?(?:pagina|hoja)`))) r.por = num(m[1]);
     const cifra = "(\\d+(?:[.,]\\d+)?)", pares = (unidad) => [...t.matchAll(new RegExp(`${cifra} ?(?:${unidad})? ?(?:x|×|por) ?${cifra} ?(?:en )?(?:${unidad})`, "g"))].map((x) => [x[1], x[2]].map((n) => parseFloat(n.replace(",", "."))));
     const cm = pares("cm|centimetros"), pulgadas = pares("pulgadas?|pulg"), serie = t.match(/ (\d{1,2}(?:(?: ?, ?| y | )\d{1,2})+)(?: ?cm| centimetros| )/), sola = t.match(/ (\d{1,2}(?:[.,]\d)?) ?(?:cm|centimetros)/);
-    if (cm.length) r.medidas = cm.map((p) => p.join("x")).join(" ");
+    const lado = [...t.matchAll(/(\d{1,2}(?:[.,]\d)?) ?(?:cm|centimetros)? ?(?:de )?(alto|ancho)\b/g)].map((x) => `${x[1].replace(",", ".")} ${x[2]}`);
+    if (lado.length === 1) r.medidas = lado[0]; else if (lado.length === 2) r.medidas = ["ancho", "alto"].map((k) => parseFloat(lado.find((x) => x.endsWith(k)))).join("x");
+    else if (cm.length) r.medidas = cm.map((p) => p.join("x")).join(" ");
     else if (pulgadas.length) r.medidas = pulgadas.map((p) => p.map((n) => +(n * 2.54).toFixed(1)).join("x")).join(" ");
     else if (serie && serie[1].match(/\d+/g).every((n) => +n >= 2 && +n <= 60)) r.medidas = serie[1].match(/\d+/g).join(" ");
     else if (sola) r.medidas = sola[1];
@@ -78,8 +83,13 @@ export function acomodar(fotos, o) {
     });
     return { w, h, hojas };
   }
-  const piezas = fotos.flatMap((f, i) => o.medidas.flatMap((d) => Array(f.copias).fill(d.lado ? { f: i, w: f.r >= 1 ? d.lado : d.lado * f.r, h: f.r >= 1 ? d.lado / f.r : d.lado } : { f: i, w: d.w, h: d.h })));
-  if (!piezas.length) throw new Error("Escribí las medidas en centímetros. Por ejemplo: 10x15");
+  // el tamaño nunca deforma ni corta la foto: con una medida se calcula la otra, y con dos sale lo más grande que quepa ahí
+  const tamano = (d, r) => {
+    if (d.alto) return [d.alto * r, d.alto]; if (d.ancho) return [d.ancho, d.ancho / r]; if (d.lado) return r >= 1 ? [d.lado, d.lado / r] : [d.lado * r, d.lado]; if (o.llenar) return [d.w, d.h];
+    const a = cabe(r, d.w, d.h), b = cabe(r, d.h, d.w); return b[0] * b[1] > a[0] * a[1] + 0.01 ? b : a;
+  };
+  const piezas = fotos.flatMap((f, i) => o.medidas.flatMap((d) => { const [w, h] = tamano(d, f.r); return Array(f.copias).fill({ f: i, w, h }); }));
+  if (!piezas.length) throw new Error("Poné el alto o el ancho en centímetros.");
   let mejor;
   for (const [w, h] of lados) for (const acostar of [false, true]) {
     const uw = w - 2 * m, uh = h - 2 * m, e = 0.005;
@@ -124,6 +134,54 @@ export function pdf(paginas) {
   return new Blob(partes, { type: "application/pdf" });
 }
 
+/** Lleva fotos de esta compu de una pantalla a otra sin subirlas: quedan en el navegador hasta que la otra las toma. */
+export const dejar = async (fotos) => { const c = await caches.open("trabajo"); await Promise.all(fotos.map((f, i) => c.put(`/panel/trabajo/${i}`, new Response(f)))); return fotos.length; };
+/** Las fotos que trae la dirección después del «#»: de un chat, de un pedido o de esta compu. */
+export async function traer(trae) {
+  const de = trae.getAll("foto").filter((r) => /^\/panel\/(chats|pedidos)\/foto\/[0-9a-f]{64}$/.test(r)).slice(0, 12), n = Math.min(+trae.get("local") || 0, 12);
+  const r = await Promise.all(de.map((u) => fetch(u).then((x) => (x.ok ? x.blob() : null)).catch(() => null)));
+  if (n && globalThis.caches) { const c = await caches.open("trabajo"); for (let i = 0; i < n; i++) r.push(await c.match(`/panel/trabajo/${i}`).then((x) => x?.blob())); await caches.delete("trabajo"); }
+  return r.filter(Boolean);
+}
+
+/** Abre la foto en grande para quitarle lo que sobra. Devuelve { img?, copias?, quitar? } o null si no cambió nada. */
+export function recortar(foto, { copias, original } = {}) {
+  return new Promise((listo) => {
+    const el = (e, mas = {}, ...hijos) => { const x = Object.assign(document.createElement(e), mas); x.append(...hijos); return x; };
+    const d = el("dialog", { className: "recorte" }), l = el("canvas"), x = l.getContext("2d"), boton = (t, clase = "") => el("button", { type: "button", textContent: t, className: clase });
+    const usar = boton("Listo", "principal"), girar = boton("Girar"), volver = boton("Volver a la original"), quitar = boton("Quitar la foto", "enlace"), cuantas = el("input", { type: "number", min: 1, max: 500, value: copias ?? "", placeholder: "1" });
+    let img = foto, e = 1, c, toma = null, cambio = false;
+    const pintar = () => {
+      x.drawImage(img, 0, 0, l.width, l.height); x.fillStyle = "#000a"; const [a, b, w, h] = c;
+      x.fillRect(0, 0, l.width, b); x.fillRect(0, b + h, l.width, l.height); x.fillRect(0, b, a, h); x.fillRect(a + w, b, l.width, h);
+      x.strokeStyle = "#fff"; x.lineWidth = 2; x.strokeRect(a, b, w, h); x.fillStyle = "#d93600"; for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1], [.5, 0], [.5, 1], [0, .5], [1, .5]]) x.fillRect(a + w * i - 6, b + h * j - 6, 12, 12);
+    };
+    const poner = (i) => { img = i; e = Math.min(1, Math.min(innerWidth - 64, 760) / i.width, (innerHeight - 220) / i.height); l.width = Math.round(i.width * e); l.height = Math.round(i.height * e); c = [0, 0, l.width, l.height]; pintar(); };
+    const donde = (ev) => { const r = l.getBoundingClientRect(); return [(ev.clientX - r.left) * l.width / r.width, (ev.clientY - r.top) * l.height / r.height]; };
+    l.addEventListener("pointerdown", (ev) => { // agarra la orilla más cercana, o la mueve entera
+      const [px, py] = donde(ev), [a, b, w, h] = c, m = 22, cerca = (n, v) => Math.abs(n - v) < m;
+      toma = { px, py, c: [...c], x: cerca(px, a) ? -1 : cerca(px, a + w) ? 1 : 0, y: cerca(py, b) ? -1 : cerca(py, b + h) ? 1 : 0 }; l.setPointerCapture(ev.pointerId);
+    });
+    l.addEventListener("pointermove", (ev) => {
+      if (!toma) return; const [px, py] = donde(ev), dx = px - toma.px, dy = py - toma.py; let [a, b, w, h] = toma.c, f = a + w, g = b + h; const en = (v, m, n) => Math.max(m, Math.min(n, v));
+      if (!toma.x && !toma.y) { a = en(a + dx, 0, l.width - w); b = en(b + dy, 0, l.height - h); c = [a, b, w, h]; }
+      else { if (toma.x < 0) a = en(a + dx, 0, f - 20); if (toma.x > 0) f = en(f + dx, a + 20, l.width); if (toma.y < 0) b = en(b + dy, 0, g - 20); if (toma.y > 0) g = en(g + dy, b + 20, l.height); c = [a, b, f - a, g - b]; }
+      pintar();
+    });
+    for (const t of ["pointerup", "pointercancel"]) l.addEventListener(t, () => { toma = null; });
+    const fin = (r) => { d.close(); d.remove(); listo(r); };
+    girar.onclick = async () => { const o = el("canvas", { width: img.height, height: img.width }), y = o.getContext("2d"); y.translate(o.width, 0); y.rotate(Math.PI / 2); y.drawImage(img, 0, 0); cambio = true; poner(await createImageBitmap(o)); };
+    volver.onclick = () => { cambio = true; poner(original); }; volver.hidden = !original || original === foto; quitar.onclick = () => fin({ quitar: true });
+    usar.onclick = async () => {
+      const [a, b, w, h] = c.map((n) => Math.round(n / e)), entera = w >= img.width - 2 && h >= img.height - 2, n = parseInt(cuantas.value, 10);
+      fin({ img: entera ? (cambio ? img : undefined) : await createImageBitmap(img, a, b, Math.min(w, img.width - a), Math.min(h, img.height - b)), copias: n > 0 ? Math.min(n, 500) : null });
+    };
+    d.addEventListener("cancel", (ev) => { ev.preventDefault(); fin(null); });
+    d.append(el("p", { textContent: "Jalá las orillas para quitar lo que sobra." }), l, el("div", { className: "botones" }, ...(copias === undefined ? [] : [el("label", {}, "Copias", cuantas)]), girar, volver, quitar, usar));
+    document.body.append(d); d.showModal(); poner(foto); usar.focus();
+  });
+}
+
 /** `hojas`: [{ cm: [ancho, alto], px: [ancho, alto], blob }] con cada página en JPEG. */
 export async function bajar(hojas, nombre) {
   for (const h of hojas) h.jpeg = new Uint8Array(await h.blob.arrayBuffer());
@@ -140,15 +198,19 @@ export async function imprimir(hojas) {
   raiz.classList.remove("imprimiendo"); for (const i of caja.children) URL.revokeObjectURL(i.src); caja.remove(); document.adoptedStyleSheets = [];
 }
 
+
 const formulario = globalThis.document?.getElementById("armar");
 if (formulario) {
-  const $ = (id) => document.getElementById(id), crear = (e, mas = {}) => Object.assign(document.createElement(e), mas), fotos = []; let plan = null, turno = 0, porFoto = null, pedido = new URLSearchParams({ tipo: "impresion" });
-  const valor = (n) => formulario.elements[n].value, marcado = (n) => formulario.elements[n].checked;
-  const entre = (n, a, b, si) => { const v = parseFloat(String(valor(n)).replace(",", ".")); return Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : si; };
+  const $ = (id) => document.getElementById(id), crear = (e, mas = {}) => Object.assign(document.createElement(e), mas), campos = formulario.elements, fotos = []; // { img, original, copias }
+  let plan = null, turno = 0, manda = ""; // `manda`: qué medida escribió la persona, para no pisarla al calcular la otra
+  const num = (n, a, b, si) => { const v = parseFloat(String(campos[n].value).replace(",", ".")); return Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : si; };
+  const poner = (n, v) => { const x = [...campos[n]].find((y) => y.value === String(v)); if (x) x.checked = true; return !!x; };
+  const cuantas = () => { const v = parseInt(campos.cuantas.value, 10); return v > 0 ? Math.min(v, 500) : null; };
   const opciones = () => {
-    const [c, f] = valor("hojas").split("x").map(Number);
-    return { modo: valor("modo"), papel: valor("papel"), por: Math.round(entre("otra", 1, 100, +valor("por"))), medidas: leerMedidas(valor("medidas")), cols: Math.round(entre("ancho", 1, 8, c)),
-      filas: Math.round(entre("alto", 1, 8, f)), llenar: marcado("llenar"), guias: marcado("guias"), gris: marcado("gris"), orilla: entre("orilla", 0, 3, .5), espacio: entre("espacio", 0, 3, .3) };
+    const modo = campos.modo.value, total = fotos.reduce((n, f) => n + (f.copias ?? cuantas() ?? 1), 0), alto = num("alto", .5, 200, 0), ancho = num("ancho", .5, 200, 0);
+    return { modo, papel: campos.papel.value, por: Math.round(num("por", 1, 100, fotos.length > 1 || cuantas() ? Math.min(total, 100) : 1)), cols: Math.round(num("cols", 1, 8, 2)), filas: Math.round(num("filas", 1, 8, 2)),
+      medidas: leerMedidas(campos.medidas.value || (manda === "ancho" && ancho ? `${ancho} ancho` : alto ? `${alto} alto` : ancho ? `${ancho} ancho` : "")),
+      llenar: campos.llenar.checked, guias: campos.guias.checked, gris: campos.gris.checked, orilla: num("orilla", 0, 3, .5), espacio: num("espacio", 0, 3, .3) };
   };
 
   const pintar = (lienzo, hoja, o, dpi) => {
@@ -160,47 +222,40 @@ if (formulario) {
       x.save(); x.beginPath(); x.rect(...v.map((n) => n * k)); x.clip(); x.filter = o.gris ? "grayscale(1)" : "none";
       x.translate((p.x + p.w / 2) * k, (p.y + p.h / 2) * k); if (p.giro) x.rotate(Math.PI / 2);
       const w = (p.giro ? p.h : p.w) * k, h = (p.giro ? p.w : p.h) * k, e = Math.max(w / img.width, h / img.height);
-      x.beginPath(); x.rect(-w / 2, -h / 2, w, h); x.clip(); // si la medida no es de la misma forma, se recorta la orilla: nunca se estira
+      x.beginPath(); x.rect(-w / 2, -h / 2, w, h); x.clip();
       x.drawImage(img, -img.width * e / 2, -img.height * e / 2, img.width * e, img.height * e); x.restore();
       if (o.guias && o.modo !== "poster") { x.strokeStyle = "#9a9a9a"; x.lineWidth = Math.max(1, .02 * k); x.strokeRect(p.x * k, p.y * k, p.w * k, p.h * k); }
     }
   };
 
-  const total = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+  const total = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`, cm = (n) => +n.toFixed(1);
   const mostrar = () => {
-    const o = opciones(), mio = ++turno, hay = fotos.length > 0;
-    formulario.dataset.modo = o.modo; plan = null; $("problema").textContent = "";
-    if (hay) try { plan = acomodar(fotos.map((f) => ({ r: f.img.width / f.img.height, copias: f.copias ?? (o.modo === "varias" && fotos.length === 1 ? o.por : 1) })), o); } catch (e) { $("problema").textContent = e.message; }
+    const o = opciones(), mio = ++turno, hay = fotos.length > 0, lista = $("hojas"), papel = formulario.querySelector("[name=papel]:checked + span").textContent.toLowerCase();
+    formulario.dataset.modo = o.modo; plan = null; $("problema").textContent = ""; campos.por.placeholder = o.por; lista.replaceChildren();
+    if (hay) try { plan = acomodar(fotos.map((f) => ({ r: f.img.width / f.img.height, copias: f.copias ?? cuantas() ?? (o.modo === "varias" && fotos.length === 1 ? o.por : 1) })), o); } catch (e) { $("problema").textContent = e.message; }
     for (const id of ["imprimir", "bajar"]) $(id).disabled = !plan;
-    $("precio").href = "/panel/calcular" + (plan ? `?paginas=${plan.hojas.length}` : "");
-    const lista = $("hojas"); lista.replaceChildren();
-    if (!plan) { $("resumen").textContent = hay ? "Revisá lo que está en rojo." : "Aquí vas a ver la hoja."; return; }
-    const papel = formulario.querySelector("[name=papel]:checked + span").textContent.toLowerCase(), cuantas = plan.hojas.reduce((n, q) => n + q.length, 0);
-    const cm = (n) => +n.toFixed(1), una = plan.hojas[0][0];
-    $("resumen").textContent = o.modo === "poster" ? `Póster de ${cm(plan.final[0])} × ${cm(plan.final[1])} cm en ${total(plan.hojas.length, "hoja", "hojas")} ${papel}`
-      : `${total(cuantas, "foto", "fotos")} en ${total(plan.hojas.length, "hoja", "hojas")} ${papel}` + (o.modo === "varias" ? `, de ${cm(una.w)} × ${cm(una.h)} cm` : "");
-    const floja = plan.hojas.flat().some((p) => { const i = fotos[p.f].img, w = p.giro ? p.h : p.w, h = p.giro ? p.w : p.h; return Math.min(i.width / w, i.height / h) * 2.54 < 90; });
-    if (floja) $("problema").textContent = "Ojo: la foto es chica para ese tamaño y puede salir borrosa.";
+    $("resumen").textContent = !plan ? "" : o.modo === "poster" ? `Póster de ${cm(plan.final[0])} × ${cm(plan.final[1])} cm, ${total(plan.hojas.length, "hoja", "hojas")} ${papel}`
+      : `${total(plan.hojas.reduce((n, q) => n + q.length, 0), "foto", "fotos")} en ${total(plan.hojas.length, "hoja", "hojas")} ${papel}`;
+    if (!plan) return;
+    const una = plan.hojas.flat().find((p) => p.f === 0), real = una && (una.giro ? [una.h, una.w] : [una.w, una.h]);
+    if (o.modo === "medida" && o.medidas.length === 1 && real) for (const [n, v] of [["ancho", real[0]], ["alto", real[1]]]) if (n !== manda) campos[n].value = cm(v); // la otra medida sale sola
+    if (plan.hojas.flat().some((p) => { const i = fotos[p.f].img, w = p.giro ? p.h : p.w, h = p.giro ? p.w : p.h; return Math.min(i.width / w, i.height / h) * 2.54 < 90; })) $("problema").textContent = "Ojo: la foto es chica para ese tamaño y puede salir borrosa.";
     lista.classList.toggle("en-poster", o.modo === "poster"); lista.style.setProperty("--cols", o.cols);
     plan.hojas.slice(0, 64).forEach((h) => { const l = crear("canvas"); l.setAttribute("role", "img"); l.setAttribute("aria-label", "Vista previa de la hoja"); lista.append(l); requestAnimationFrame(() => mio === turno && pintar(l, h, o, plan.hojas.length > 6 ? 40 : 75)); });
   };
 
   const listar = () => {
     $("fotos").replaceChildren(...fotos.map((f) => {
-      const li = crear("li"), l = crear("canvas", { width: 88, height: 88 }), x = l.getContext("2d"), e = Math.max(88 / f.img.width, 88 / f.img.height), et = crear("label", { textContent: "Copias" }),
-        n = crear("input", { type: "number", min: 1, max: 500, inputMode: "numeric", value: f.copias ?? "", placeholder: "Las que caben" }), q = crear("button", { type: "button", textContent: "Quitar", className: "enlace" });
-      x.drawImage(f.img, (88 - f.img.width * e) / 2, (88 - f.img.height * e) / 2, f.img.width * e, f.img.height * e);
-      if (fotos.length > 1) n.placeholder = "1";
-      n.addEventListener("input", () => { const v = parseInt(n.value, 10); f.copias = v > 0 ? Math.min(v, 500) : null; mostrar(); });
-      q.addEventListener("click", () => { fotos.splice(fotos.indexOf(f), 1); listar(); });
-      et.append(n); li.append(l, et, q); return li;
-    })); mostrar();
+      const b = crear("button", { type: "button", className: "mini" }), l = crear("canvas", { width: 144, height: 144 }), x = l.getContext("2d"), e = Math.min(144 / f.img.width, 144 / f.img.height);
+      x.imageSmoothingQuality = "high"; x.drawImage(f.img, (144 - f.img.width * e) / 2, (144 - f.img.height * e) / 2, f.img.width * e, f.img.height * e); b.setAttribute("aria-label", "Recortar o quitar esta foto"); b.append(l); if (f.copias) b.append(crear("b", { textContent: `×${f.copias}` }));
+      b.addEventListener("click", async () => { const r = await recortar(f.img, { copias: f.copias, original: f.original }); if (r?.quitar) fotos.splice(fotos.indexOf(f), 1); else if (r) { if (r.img) f.img = r.img; f.copias = r.copias; } if (r) listar(); }); return b;
+    })); $("tocar").hidden = !fotos.length; mostrar();
   };
   const agregar = async (archivos) => {
     let malo = "";
     for (const a of archivos) {
       if (fotos.length >= 30) { malo = "Son 30 fotos como máximo."; break; }
-      try { fotos.push({ img: await createImageBitmap(a), copias: porFoto }); } catch { malo = /pdf|word|officedocument/.test(a.type) ? "Aquí van fotos e imágenes. Los PDF y Word se imprimen desde su programa." : "Esa imagen no se pudo abrir. Guardala como JPG o PNG."; }
+      try { const img = await createImageBitmap(a); fotos.push({ img, original: img, copias: null }); } catch { malo = /pdf|word|officedocument/.test(a.type) ? "Aquí van fotos. Los PDF y Word se abren y se imprimen solos." : "Esa imagen no se pudo abrir. Guardala como JPG o PNG."; }
     }
     listar(); if (malo) $("problema").textContent = malo;
   };
@@ -215,28 +270,6 @@ if (formulario) {
   $("bajar").addEventListener("click", ocupado($("bajar"), async () => bajar(await fabricar(), "hoja-para-imprimir.pdf")));
   $("imprimir").addEventListener("click", ocupado($("imprimir"), async () => imprimir(await fabricar())));
 
-  // lo que escribió el cliente llena los controles; la persona lo revisa y cambia lo que quiera
-  const campos = formulario.elements, poner = (n, v) => { const x = [...campos[n]].find((y) => y.value === String(v)); if (x) x.checked = true; return !!x; };
-  const usar = () => {
-    const dicho = campos.dicho.value.trim(), r = entender(dicho), dice = [];
-    if (r.poster) { poner("modo", "poster"); [campos.ancho.value, campos.alto.value] = r.poster; dice.push(`póster de ${r.poster[0]} × ${r.poster[1]} hojas`); }
-    else if (r.medidas) { poner("modo", "medida"); campos.medidas.value = r.medidas; dice.push(`${r.medidas.replaceAll("x", " × ")} cm`); }
-    else if (r.por) { poner("modo", "varias"); campos.otra.value = poner("por", r.por) ? "" : r.por; dice.push(`${r.por} por página`); }
-    porFoto = Math.min(500, r.total ?? (r.por || r.medidas ? r.copias : 0) ?? 0) || null;
-    for (const f of fotos) f.copias = porFoto;
-    if (porFoto) dice.push(`${porFoto} en total`); else if (r.copias) dice.push(total(r.copias, "copia", "copias"));
-    if (r.papel) { poner("papel", r.papel); dice.push(`papel ${r.papel}`); }
-    if (r.color) { campos.gris.checked = r.color !== "Color"; dice.push(r.color.toLowerCase()); }
-    if (r.material) dice.push(r.material); if (r.acabado) dice.push(r.acabado.toLowerCase());
-    if (r.hora) dice.push(`para las ${(+r.hora.slice(0, 2) + 11) % 12 + 1}${r.hora.slice(2)}`);
-    $("entendi").textContent = !dicho ? "" : dice.length ? `Entendí: ${dice.join(", ")}. Revisalo.` : "No encontré medidas ni cantidades. Elegilas abajo.";
-    const q = { tipo: "impresion", detalle: dicho.slice(0, 1500), d_impresion_copias: r.copias ?? (r.poster || r.por || r.medidas ? 1 : ""), d_impresion_color: r.color, d_impresion_acabado: r.acabado,
-      d_impresion_tamano: r.papel && ({ carta: "Carta", oficio: "Oficio" }[r.papel] || "Otro"), cuando: r.cuando, hora: r.hora, entrega: "retira" };
-    pedido = new URLSearchParams(Object.entries(q).filter(([, v]) => v)); listar();
-  };
-  campos.dicho.addEventListener("input", (e) => { e.stopPropagation(); usar(); });
-  $("anotar").addEventListener("click", () => { if (plan) pedido.set("d_impresion_paginas", plan.hojas.length); $("anotar").href = `/panel/pedidos/nuevo?${pedido}`; });
-
   $("archivos").addEventListener("change", (e) => { agregar([...e.target.files]); e.target.value = ""; });
   document.addEventListener("paste", (e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); agregar(f); } });
   const soltar = formulario.querySelector(".soltar");
@@ -244,14 +277,17 @@ if (formulario) {
   addEventListener("drop", (e) => { e.preventDefault(); soltar.classList.remove("encima"); agregar([...(e.dataTransfer?.files || [])]); });
   formulario.addEventListener("submit", (e) => e.preventDefault());
   formulario.addEventListener("input", (e) => {
-    if (e.target.name === "por") formulario.elements.otra.value = ""; if (e.target.name === "hojas") formulario.elements.ancho.value = formulario.elements.alto.value = "";
-    if (e.target.name) mostrar();
+    const n = e.target.name; if (!n) return;
+    if (n === "alto" || n === "ancho") { manda = n; campos.medidas.value = ""; if (!campos[n].value) manda = campos.alto.value = campos.ancho.value = ""; }
+    if (n === "medidas") manda = campos.alto.value = campos.ancho.value = "";
+    mostrar();
   });
-  for (const b of formulario.querySelectorAll("[data-medida]")) b.addEventListener("click", () => { formulario.elements.medidas.value = b.dataset.medida; mostrar(); });
-  // desde un chat o un pedido: /panel/hoja#foto=…&dicho=… Va después del «#» para que lo que escribió el cliente no quede en los registros del servidor.
-  const trae = new URLSearchParams(location.hash.slice(1));
-  if (trae.get("dicho")) { campos.dicho.value = trae.get("dicho").slice(0, 1500); usar(); }
-  Promise.all(trae.getAll("foto").filter((r) => /^\/panel\/(chats|pedidos)\/foto\/[0-9a-f]{64}$/.test(r)).slice(0, 12).map(async (r) => { const x = await fetch(r); return x.ok ? x.blob() : null; }))
-    .then((b) => b.some(Boolean) && agregar(b.filter(Boolean))).catch(() => {});
-  mostrar();
+
+  // lo que pidió el cliente ya llega puesto; la persona solo revisa
+  const trae = new URLSearchParams(location.hash.slice(1)), r = entender(trae.get("dicho") || "");
+  if (r.poster) { poner("modo", "poster"); [campos.cols.value, campos.filas.value] = r.poster; } else if (r.medidas) { poner("modo", "medida"); campos.medidas.value = r.medidas; } else if (r.por) campos.por.value = r.por;
+  const n = r.total ?? (r.por || r.medidas ? r.copias : null); if (n) campos.cuantas.value = n;
+  if (r.papel) poner("papel", r.papel); campos.gris.checked = r.color === "Blanco y negro";
+  if (campos.medidas.value && leerMedidas(campos.medidas.value).length === 1) { const [m] = leerMedidas(campos.medidas.value); if (m.alto || m.ancho) { manda = m.alto ? "alto" : "ancho"; campos[manda].value = m.alto || m.ancho; campos.medidas.value = ""; } }
+  mostrar(); traer(trae).then((b) => b.length && agregar(b));
 }

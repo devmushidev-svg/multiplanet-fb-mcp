@@ -1,0 +1,81 @@
+// «Lo que pidió»: lee la conversación, dice qué hay que hacer y deja cada opción a un toque, con las fotos y los datos ya puestos.
+const t = document.getElementById("trabajo");
+if (t) {
+  const $ = (id) => document.getElementById(id), { dejar, entender } = await import(t.dataset.hoja);
+  const casillas = [...document.querySelectorAll(".escoge")], puestas = () => [...new Set(casillas.filter((x) => x.checked).map((x) => x.value))];
+  const mias = [], dice = $("dice"); // en el mostrador: las fotos de esta compu y lo que dice el cliente
+  let lee = t.dataset.lee ? JSON.parse(t.dataset.lee) : null, dicho = t.dataset.dicho || "", pedido = {};
+
+  /** Sin IA, o si no contesta: lo que se alcanza a saber con reglas. */
+  const reglas = () => {
+    const s = dicho.toLowerCase();
+    return /topper|figuras|personaje/.test(s) ? "topper" : /transcrib|digit|pasar? a (word|limpio|compu)|levant/.test(s) ? "transcribir" : /imprim|copia|tamaño|por (hoja|p[aá]gina)|\bcm\b/.test(s) ? "imprimir" : "";
+  };
+  const hora12 = (h) => `${(+h.slice(0, 2) + 11) % 12 + 1}:${h.slice(3)} ${+h.slice(0, 2) < 12 ? "a. m." : "p. m."}`;
+
+  const mostrar = () => {
+    const r = entender(dicho), n = mias.length || puestas().length, accion = lee?.accion || reglas(), hora = r.hora || lee?.hora || "", cuando = lee?.cuando || r.cuando || "";
+    pedido = { r, accion, hora, cuando };
+    const para = [{ hoy: "Hoy", manana: "Mañana", otro: lee?.dia && lee.dia.split("-").reverse().slice(0, 2).join("/") }[cuando], hora && hora12(hora)].filter(Boolean).join(", ");
+    $("pidio").className = lee?.detalle || dicho ? "" : "tenue";
+    $("pidio").textContent = lee?.detalle ? (lee.detalle[0].toUpperCase() + lee.detalle.slice(1).replace(/\.$/, "")) + (para ? `. ${para}` : "").replace(/\.$/, "") + "." : dice || t.dataset.leyendo ? "" : n ? "Mandó la foto sin decir para qué." : "No ha pedido nada nuevo.";
+    for (const a of t.querySelectorAll("[data-ir]")) a.classList.toggle("esta", a.dataset.ir === { imprimir: "hoja", topper: "topper", transcribir: "texto" }[accion]);
+    $("t-datos").hidden = accion !== "topper";
+    for (const [id, v] of [["t-nombre", lee?.datos?.nombre], ["t-edad", lee?.datos?.edad]]) if (v && !$(id).value) $(id).value = v;
+    const falta = $("t-falta"), pregunta = lee?.preguntar || ""; falta.hidden = !pregunta || !t.dataset.telefono;
+    if (pregunta) { falta.querySelector("p").textContent = pregunta; falta.querySelector("a").href = `https://wa.me/${t.dataset.telefono}?text=${encodeURIComponent(pregunta)}`; }
+    $("t-guardar").hidden = !lee?.tipo;
+  };
+
+  // cada opción lleva las fotos escogidas y lo que pidió; la otra pantalla ya abre con todo hecho
+  t.addEventListener("click", async (e) => {
+    const a = e.target.closest("[data-ir]"); if (!a) return; e.preventDefault();
+    const q = new URLSearchParams(puestas().map((f) => ["foto", f])), { r } = pedido; if (mias.length) q.set("local", await dejar(mias));
+    if (a.dataset.ir === "hoja") {
+      const medidas = r.medidas || lee?.medidas, por = r.por || lee?.por_pagina, cuantas = r.total ?? (lee?.cuantas || r.copias), papel = r.papel || lee?.papel;
+      q.set("dicho", [r.poster ? `${r.poster[0]} hojas de ancho por ${r.poster[1]} de alto` : medidas ? (/x/.test(medidas) ? medidas.split(" ").map((m) => `${m} cm`).join(" ") : medidas) : por && `${por} por hoja`,
+        cuantas && `son ${cuantas} en total`, papel && `papel ${papel}`, r.color === "Blanco y negro" && "blanco y negro"].filter(Boolean).join(", "));
+    }
+    if (a.dataset.ir === "topper") { q.set("nombre", $("t-nombre").value.trim()); q.set("edad", $("t-edad").value.trim()); }
+    location.href = `/panel/${a.dataset.ir}#${q}`;
+  });
+  $("t-guardar").addEventListener("submit", () => {
+    const { hora, cuando } = pedido, q = { tipo: lee.tipo, detalle: lee.detalle || dicho.slice(0, 1500), cuando: cuando || "", dia: lee.dia, hora, entrega: lee.entrega, direccion: lee.direccion, gusta: "" };
+    for (const [k, v] of Object.entries(lee.datos)) q[`d_${lee.tipo}_${k}`] = v; if (lee.tipo === "topper") { q.d_topper_nombre = $("t-nombre").value; q.d_topper_edad = $("t-edad").value; }
+    $("t-guardar").elements.tipo.value = lee.tipo; delete q.tipo;
+    const campo = (name, value) => Object.assign(document.createElement("input"), { type: "hidden", name, value });
+    $("t-mas").replaceChildren(...Object.entries(q).filter(([, v]) => v).map(([k, v]) => campo(k, v)), ...puestas().map((f) => campo("foto_chat", f.split("/").pop())));
+  });
+
+  const leer = async () => {
+    if (!t.dataset.leer || (dice && dicho.trim().length < 6)) return mostrar();
+    t.dataset.leyendo = "1"; $("pidio").className = "tenue"; $("pidio").textContent = "Leyendo lo que pidió…"; const de = dicho;
+    try {
+      const f = new FormData(); f.set("csrf", t.dataset.csrf); f.set("que", "pedido"); f.set("texto", dicho);
+      const x = await fetch(t.dataset.leer, { method: "POST", body: dice ? f : new URLSearchParams({ csrf: t.dataset.csrf }) }), d = await x.json(); if (x.ok && de === dicho) lee = d.pedido;
+    } catch { /* sin IA quedan las reglas y las opciones */ }
+    delete t.dataset.leyendo; mostrar();
+  };
+
+  // la misma foto sale en la conversación y al lado: se marcan juntas
+  const album = () => { for (const b of document.querySelectorAll(".todas")) { const x = [...b.closest("li").querySelectorAll(".escoge")]; b.textContent = x.every((y) => y.checked) ? "Quitar todas" : `Escoger las ${x.length}`; } };
+  document.addEventListener("change", (e) => { if (!e.target.matches(".escoge")) return; for (const x of casillas) if (x.value === e.target.value) x.checked = e.target.checked; album(); mostrar(); });
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest(".todas"); if (!b) return; const v = [...b.closest("li").querySelectorAll(".escoge")].map((x) => x.value), si = !v.every((y) => puestas().includes(y));
+    for (const x of casillas) if (v.includes(x.value)) x.checked = si; album(); mostrar();
+  });
+  for (const f of t.querySelectorAll(".escoge:checked")) for (const x of casillas) if (x.value === f.value) x.checked = true;
+  album();
+
+  if (dice) {
+    let espera; dice.addEventListener("input", () => { dicho = dice.value; clearTimeout(espera); espera = setTimeout(leer, 1200); });
+    const recibir = (f) => {
+      for (const a of f) if (/^image\//.test(a.type) && mias.length < 12) mias.push(a);
+      $("mias").replaceChildren(...mias.map((a, i) => { const b = Object.assign(document.createElement("button"), { type: "button", className: "mini" }), m = Object.assign(new Image(), { src: URL.createObjectURL(a), alt: "" }); b.setAttribute("aria-label", "Quitar esta foto"); b.title = "Quitar"; b.append(m); b.onclick = () => { mias.splice(i, 1); recibir([]); }; return b; })); mostrar();
+    };
+    $("archivos").addEventListener("change", (e) => { recibir([...e.target.files]); e.target.value = ""; });
+    document.addEventListener("paste", (e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); recibir(f); } });
+    addEventListener("dragover", (e) => e.preventDefault()); addEventListener("drop", (e) => { e.preventDefault(); recibir([...(e.dataTransfer?.files || [])]); });
+  }
+  if (lee || dice) mostrar(); else leer();
+}

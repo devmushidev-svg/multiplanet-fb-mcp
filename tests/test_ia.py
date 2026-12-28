@@ -97,21 +97,23 @@ def test_transcribir_y_buscar_la_original(ped):  # noqa: F811
     assert asyncio.run(ia.parecidas(FOTO)) == {"dice": "sirena", "imagenes": ["https://ejemplo.com/a.png", "https://ejemplo.com/c.png"]}
 
 
-def test_word_se_puede_volver_a_leer():
-    b = documentos.a_word("CONSTANCIA\n\nYo, José Peñalva <gerente> & socio\x00", True)
-    assert documentos.leer(b)["texto"].split("\n")[0] == "CONSTANCIA" and "José Peñalva <gerente> & socio" in documentos.leer(b)["texto"]
-    assert zipfile.ZipFile(io.BytesIO(b)).testzip() is None
+def test_word_sale_con_su_formato_y_se_puede_volver_a_leer():
+    b = documentos.a_word("# CONSTANCIA\n\nYo, **José Peñalva** <gerente> & socio\x00\n> Tocoa, hoy\n- uno\n- 1. Ana\n| Nombre | Nota |\n|---|---|\n| Ana | 90 |\n\nFin")
+    texto, xml = documentos.leer(b)["texto"], zipfile.ZipFile(io.BytesIO(b)).read("word/document.xml").decode()
+    assert texto.startswith("CONSTANCIA") and "Yo, José Peñalva <gerente> & socio" in texto and "**" not in texto and "#" not in texto
+    assert 'w:val="center"' in xml and 'w:val="right"' in xml and xml.count("<w:tr>") == 2 and "---" not in xml and "1. Ana" in texto and "• 1." not in texto.replace("\t", " ")
+    assert zipfile.ZipFile(io.BytesIO(b)).testzip() is None and documentos.a_word("")[:2] == b"PK"
 
 
 def test_las_pantallas_nuevas(equipo, ped):  # noqa: F811
     ped.ajustar(ia_cuenta="", ia_llave="", vision_llave="")
-    for ruta in ("/panel/topper", "/panel/texto"):
+    for ruta in ("/panel/topper", "/panel/texto", "/panel/trabajo"):
         r = equipo.get(ruta)
         assert r.status_code == 200 and "blob:;" in r.headers["content-security-policy"], ruta
     assert equipo.get("/panel/ia").status_code == 303
     r = equipo.enviar("/panel/ia/hacer", que="crear", texto="un pez")
     assert r.status_code == 409 and "no está conectada" in json.loads(r.text)["error"]
-    r = equipo.enviar("/panel/texto", texto="Hola\nmundo", titulo="1")
+    r = equipo.enviar("/panel/texto", texto="Hola\nmundo")
     assert r.headers["content-type"].startswith("application/vnd.openxml") and r.content[:2] == b"PK"
     ped.ajustar(ia_cuenta=CUENTA, ia_llave="secreta-que-no-se-ve", vision_llave="AIza" + "c" * 35)
     html = equipo.get("/panel/topper")

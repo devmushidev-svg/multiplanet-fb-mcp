@@ -120,14 +120,46 @@ if __name__ == "__main__":
     _hijo()
 
 
-def a_word(texto: str, con_titulo: bool = False) -> bytes:
-    """Un .docx sencillo en carta y Arial 12, para seguirlo en Word. Un renglón, un párrafo."""
-    def parrafo(t: str, titulo: bool) -> str:
+_CENTRO, _DERECHA, _PAREJO = '<w:jc w:val="center"/>', '<w:jc w:val="right"/>', '<w:jc w:val="both"/>'
+
+
+def a_word(texto: str) -> bytes:
+    """Un .docx en carta y Arial 12 con el formato que trae el texto: # título, ## subtítulo, ^ centrado, > derecha, - viñeta, **negrita** y | tablas |."""
+    def letras(t: str, negrita: bool = False, tamano: int = 24) -> str:
         t = "".join(c for c in t if c == "\t" or c >= " " and not 0xD800 <= ord(c) <= 0xDFFF and c not in "\ufffe\uffff")
-        centro, negrita = ('<w:pPr><w:jc w:val="center"/></w:pPr>', "<w:b/>") if titulo else ("", "")
-        return (f'<w:p>{centro}<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>{negrita}<w:sz w:val="24"/></w:rPr>'
-                f'<w:t xml:space="preserve">{escape(t)}</w:t></w:r></w:p>')
-    cuerpo = "".join(parrafo(t, con_titulo and i == 0) for i, t in enumerate(texto.strip().splitlines()))
+        return "".join(f'<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>{"<w:b/>" if negrita or i % 2 else ""}<w:sz w:val="{tamano}"/></w:rPr>'
+                       f'<w:t xml:space="preserve">{escape(p)}</w:t></w:r>' for i, p in enumerate(re.split(r"\*\*(.+?)\*\*", t)) if p)
+
+    def parrafo(dentro: str, estilo: str = "", despues: int = 160, sangria: str = "") -> str:
+        return f'<w:p><w:pPr><w:spacing w:after="{despues}" w:line="336" w:lineRule="auto"/>{sangria}{estilo}</w:pPr>{dentro}</w:p>'
+
+    def tabla(filas: list[list[str]]) -> str:
+        ancho = max(map(len, filas))
+        orillas = "".join(f'<w:{n} w:val="single" w:sz="4" w:space="0" w:color="444444"/>' for n in ("top", "left", "bottom", "right", "insideH", "insideV"))
+        return (f'<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>{orillas}</w:tblBorders></w:tblPr><w:tblGrid>{"<w:gridCol/>" * ancho}</w:tblGrid>' + "".join(
+            "<w:tr>" + "".join(f'<w:tc><w:tcPr/>{parrafo(letras(c), despues=40)}</w:tc>' for c in f + [""] * (ancho - len(f))) + "</w:tr>" for f in filas) +
+            "</w:tbl>" + parrafo(""))
+    cuerpo, filas = [], []
+    for t in [*texto.strip().splitlines(), ""]:
+        t = re.sub(r"^- (?=\d+[.)])", "", t.strip())
+        if t.startswith("|") and len(t) > 1:
+            celdas = [c.strip() for c in t.strip("|").split("|")]
+            if not all(re.fullmatch(r":?-{2,}:?", c) for c in celdas):  # la raya que separa el encabezado no es una fila
+                filas.append(celdas[:20])
+            continue
+        if filas:
+            cuerpo.append(tabla(filas))
+            filas = []
+        if t.startswith("## "):
+            cuerpo.append(parrafo(letras(t[3:], True)))
+        elif t.startswith("# "):
+            cuerpo.append(parrafo(letras(t[2:], True, 28), _CENTRO, 240))
+        elif t.startswith(("^ ", "> ")):
+            cuerpo.append(parrafo(letras(t[2:]), _CENTRO if t[0] == "^" else _DERECHA))
+        elif t.startswith("- "):
+            cuerpo.append(parrafo(letras("•\t" + t[2:]), despues=60, sangria='<w:ind w:left="567" w:hanging="283"/>'))
+        elif t:
+            cuerpo.append(parrafo(letras(t), _PAREJO if len(t) > 90 else ""))
     b = io.BytesIO()
     with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
         inicio = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -136,7 +168,7 @@ def a_word(texto: str, con_titulo: bool = False) -> bytes:
                    '"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
         z.writestr("_rels/.rels", inicio + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type='
                    '"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
-        z.writestr("word/document.xml", inicio + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + cuerpo +
+        z.writestr("word/document.xml", inicio + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + "".join(cuerpo) +
                    '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1417" w:right="1417" w:bottom="1417" w:left="1417" w:header="708" w:footer="708" '
                    'w:gutter="0"/></w:sectPr></w:body></w:document>')
     return b.getvalue()

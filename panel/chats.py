@@ -9,6 +9,7 @@ acepta ningún pedido ni ninguna idea suya.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -31,7 +32,8 @@ DOCUMENTOS_POR_LECTURA, LETRAS_POR_DOCUMENTO = 6, 3000
 ESPERAR_HISTORIAL = timedelta(days=1)  # si WhatsApp nunca avisa que terminó de mandarlo, al día siguiente se lee lo que haya
 REPASO = timedelta(days=14)            # al empezar a proponer, lo reciente se vuelve a leer con lo ya aprendido
 MAX_INTENTOS = 8
-LADO_FOTO = 1280
+LADO_FOTO = 1600  # lo que manda WhatsApp: alcanza para imprimir
+GUARDAR_PAPELES, MAX_PAPELES = timedelta(days=15), 400 * 1024 * 1024
 ARCHIVOS = ("image", "video", "audio", "document", "sticker")
 NOMBRE_TIPO = {"image": "Foto", "video": "Video", "audio": "Nota de voz", "document": "Documento", "sticker": "Sticker",
                "location": "Ubicación", "contacts": "Contacto", "order": "Carrito", "archivo": "Archivo", "otro": "Mensaje"}
@@ -96,6 +98,9 @@ CREATE TABLE costumbres (  -- cómo trabaja el negocio, según los chats; el due
 );
 """, """
 CREATE TABLE agenda (telefono TEXT PRIMARY KEY, nombre TEXT NOT NULL);  -- los contactos que subió el dueño: WhatsApp no manda esos nombres
+""", """
+ALTER TABLE mensajes ADD COLUMN original TEXT;  -- el documento tal como llegó, unos días, para imprimirlo
+CREATE TABLE leidos (chat_id INTEGER PRIMARY KEY, huella TEXT NOT NULL, datos TEXT NOT NULL, creado TEXT NOT NULL);  -- lo que la IA entendió, para no volver a preguntarle
 """]
 
 _CIERRA = {"ok", "okay", "oki", "okey", "vaya", "listo", "gracias", "dale", "perfecto", "excelente", "amen", "bendiciones", "igualmente",
@@ -104,6 +109,10 @@ _ACOMPANA = _CIERRA | {"muchas", "mil", "bueno", "buenisimo", "super", "muy", "a
                        "noche", "de", "nada", "esta", "bien", "que", "dios", "le", "te", "lo", "bendiga"}
 # Identidad, tarjetas y cuentas: al agente no le sirven para aprender. Los teléfonos de 8 números quedan.
 _NUMERO_LARGO = re.compile(r"(?<!\d)(?:\d{4}[ -]\d{4}[ -]\d{5}|\d{4}(?:[ -]\d{4}){2,3}(?:[ -]\d{1,4})?|\d+(?:-\d+)*)(?!\d)")
+
+
+def _huella(lineas: list[str]) -> str:
+    return hashlib.sha256("\n".join(lineas).encode()).hexdigest()
 
 
 def tapar(texto: str) -> str:
@@ -144,7 +153,8 @@ def _texto_de(m: dict) -> tuple[str, str, str]:
 
 class Chats(Base):
     def __init__(self, carpeta: Path, tz: ZoneInfo, reloj=None):
-        self.tz, self.fotos = tz, carpeta / "chats-fotos"
+        self.tz, self.fotos, self.papeles = tz, carpeta / "chats-fotos", carpeta / "chats-documentos"
+        self.papeles.mkdir(parents=True, exist_ok=True)
         self.fotos.mkdir(parents=True, exist_ok=True)
         ruta = carpeta / "chats.db"
         ruta.touch(mode=0o600)
@@ -320,8 +330,9 @@ class Chats(Base):
         """Si el cliente borró el mensaje, aquí también se borra."""
         if wamid:
             cx.execute("INSERT OR IGNORE INTO borrados VALUES (?,?)", (wamid, self.ahora()))
-            cx.execute("UPDATE mensajes SET borrado=1, texto='', contenido='', nombre_archivo='', archivo_id=NULL, foto=NULL, anuncio='', "
+            cx.execute("UPDATE mensajes SET borrado=1, texto='', contenido='', nombre_archivo='', archivo_id=NULL, foto=NULL, original=NULL, anuncio='', "
                        "archivo=CASE archivo WHEN '' THEN '' ELSE 'borrada' END WHERE wamid=?", (wamid,))
+            cx.execute("DELETE FROM leidos WHERE chat_id=(SELECT chat_id FROM mensajes WHERE wamid=?)", (wamid,))
 
     # -- fotos y documentos ----------------------------------------------------------------
 
@@ -335,12 +346,62 @@ class Chats(Base):
         """La foto, o lo que dice el documento. Una foto mandada como documento también es una foto."""
         if mensaje["tipo"] != "document" or datos[:3] == b"\xff\xd8\xff" or datos[:8] == b"\x89PNG\r\n\x1a\n" or datos[8:12] == b"WEBP":
             return self.guardar_foto(mensaje["id"], datos)
+        self._guardar_papel(mensaje["id"], datos)
         d = documentos.leer(datos)
         if d and d["foto"]:
             self.guardar_foto(mensaje["id"], d["foto"])
         with self.tx() as cx:
             cx.execute("UPDATE mensajes SET contenido=?, paginas=?, archivo=CASE WHEN archivo='lista' OR ? THEN 'lista' ELSE 'perdida' END "
                        "WHERE id=? AND borrado=0", (d["texto"] if d else "", d["paginas"] if d else None, bool(d and d["texto"]), mensaje["id"]))
+
+    def _guardar_papel(self, mensaje: int, datos: bytes) -> None:
+        """Se guarda sin abrirlo y con su huella por nombre. Si ya hay mucho guardado, no se guarda: sigue estando en WhatsApp."""
+        if sum(p.stat().st_size for p in self.papeles.iterdir()) + len(datos) > MAX_PAPELES:
+            return
+        sha = hashlib.sha256(datos).hexdigest()
+        (self.papeles / sha).write_bytes(datos)
+        with self.tx() as cx:
+            cx.execute("UPDATE mensajes SET original=? WHERE id=? AND borrado=0", (sha, mensaje))
+
+    def papel(self, mensaje: int) -> tuple[Path, str]:
+        """(archivo, nombre) del documento tal como llegó."""
+        with self._conexion() as cx:
+            f = cx.execute("SELECT original, nombre_archivo FROM mensajes WHERE id=? AND borrado=0", (mensaje,)).fetchone()
+        if not f or not f["original"] or not (ruta := self.papeles / f["original"]).is_file():
+            raise NoExiste("Ese documento ya no está aquí. Abrilo en WhatsApp.")
+        return ruta, f["nombre_archivo"] or "documento"
+
+    # -- qué hay que hacer ------------------------------------------------------------------
+
+    def trabajo(self, c: dict) -> dict:
+        """Lo último que se habló en un chat, listo para leerlo: {lineas, dicho, fotos, papeles}. Una pausa de medio día empieza otra conversación."""
+        ms = [m for m in c["mensajes"] if not m["borrado"]]
+        desde = len(ms)
+        while desde and len(ms) - desde < 40 and (desde == len(ms) or desde_iso(ms[desde]["cuando"]) - desde_iso(ms[desde - 1]["cuando"]) < timedelta(hours=12)):
+            desde -= 1
+        ahora, suyas = ms[desde:], [m for m in ms if m["foto"] and not m["mio"]]
+        fotos = [m for m in ahora if m["foto"] and not m["mio"]]
+        if not fotos and suyas and ahora and desde_iso(ahora[-1]["cuando"]) - desde_iso(suyas[-1]["cuando"]) < timedelta(days=3):
+            fotos = [m for m in suyas if desde_iso(suyas[-1]["cuando"]) - desde_iso(m["cuando"]) < timedelta(minutes=30)]
+        lineas: list[str] = []
+        for m in ahora:
+            quien, que = "Tienda" if m["mio"] else "Cliente", " ".join(m["texto"].split())[:600]
+            if m["tipo"] != "text":
+                que = f"[mandó {'una foto' if m['tipo'] == 'image' else NOMBRE_TIPO.get(m['tipo'], 'algo').lower()}" + (
+                    f" «{m['nombre_archivo']}»" if m["nombre_archivo"] else "") + (f" de {m['paginas']} páginas" if m["paginas"] else "") + "]" + (f" {que}" if que else "")
+            if que:
+                lineas.append(f"{quien}: {tapar(que)}")
+        return {"lineas": lineas, "dicho": "\n".join(m["texto"] for m in ahora if not m["mio"] and m["texto"]), "fotos": list(dict.fromkeys(m["foto"] for m in fotos))[-12:],
+                "papeles": [m for m in ahora if m["tipo"] == "document" and not m["mio"]][-8:], "del_cliente": any(not m["mio"] for m in ahora)}
+
+    def leido(self, chat: int, lineas: list[str]) -> dict | None:
+        with self._conexion() as cx:
+            f = cx.execute("SELECT datos FROM leidos WHERE chat_id=? AND huella=?", (chat, _huella(lineas))).fetchone()
+        return json.loads(f["datos"]) if f else None
+
+    def guardar_leido(self, chat: int, lineas: list[str], datos: dict) -> None:
+        with self.tx() as cx:
+            cx.execute("INSERT OR REPLACE INTO leidos VALUES (?,?,?,?)", (chat, _huella(lineas), json.dumps(datos, ensure_ascii=False), self.ahora()))
 
     def guardar_foto(self, mensaje: int, datos: bytes) -> None:
         try:
@@ -377,21 +438,27 @@ class Chats(Base):
             cx.execute("UPDATE mensajes SET foto=NULL, contenido='', archivo='borrada' WHERE (foto IS NOT NULL OR contenido<>'') AND cuando<?",
                        (iso(ahora - GUARDAR_FOTOS),))
             cx.execute("DELETE FROM mensajes WHERE cuando<?", (iso(ahora - GUARDAR_TEXTO),))
+            cx.execute("UPDATE mensajes SET original=NULL WHERE original IS NOT NULL AND cuando<?", (iso(ahora - GUARDAR_PAPELES),))
+            cx.execute("DELETE FROM leidos WHERE creado<?", (iso(ahora - GUARDAR_FOTOS),))
+            usados = {f["original"] for f in cx.execute("SELECT original FROM mensajes WHERE original IS NOT NULL")}
             cx.execute("DELETE FROM avisos WHERE creado<?", (iso(ahora - timedelta(days=10)),))
             cx.execute("DELETE FROM borrados WHERE creado<?", (iso(ahora - timedelta(days=30)),))
         # Las recién escritas se dejan: su mensaje puede estar guardándose en este momento.
         viejas = {p.stem.removesuffix("-m") for p in self.fotos.glob("*.jpg") if p.stat().st_mtime < ahora.timestamp() - 3600}
         self._quitar_archivos(viejas)
+        for p in self.papeles.iterdir():
+            if p.name not in usados and p.stat().st_mtime < ahora.timestamp() - 3600:
+                p.unlink(missing_ok=True)
 
     def borrar_todo(self) -> None:
         with self.tx() as cx:
             cx.execute("DELETE FROM ajustes WHERE clave='propone'")
-            for tabla in ("temas", "propuestas", "ideas", "costumbres", "lecturas", "mensajes", "chats", "borrados", "avisos", "lineas", "agenda"):
+            for tabla in ("temas", "propuestas", "ideas", "costumbres", "lecturas", "mensajes", "chats", "borrados", "avisos", "lineas", "agenda", "leidos"):
                 cx.execute(f"DELETE FROM {tabla}")
         with self._conexion() as cx:
             cx.execute("VACUUM")
             cx.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        for p in self.fotos.glob("*.jpg"):
+        for p in (*self.fotos.glob("*.jpg"), *self.papeles.iterdir()):
             p.unlink(missing_ok=True)
 
     # -- para el panel ---------------------------------------------------------------------
