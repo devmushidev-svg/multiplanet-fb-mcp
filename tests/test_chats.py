@@ -492,3 +492,20 @@ def test_chats_en_tres_columnas(web, vivos):
     buscado = web.get("/panel/chats?q=Primero").text
     assert "Elegí un chat" in buscado and buscado.count("fila-chat") == 1
     assert "2 clientes esperan respuesta" in web.get("/panel").text
+
+
+def test_las_fotos_seguidas_salen_juntas_y_se_escogen(web, vivos):
+    def foto(id, hace, **mas):
+        vivos.recibir(recien(id, hace=hace, de="50400000001", type="image", image={"id": f"media{id}", **mas}))
+        with vivos.tx() as cx:
+            cx.execute("UPDATE mensajes SET foto=?, archivo='lista' WHERE wamid=?", (hashlib.sha256(id.encode()).hexdigest(), id))
+    foto("f1", 60)
+    for i, hace in enumerate((30, 29, 28)):
+        foto(f"g{i}", hace)
+    foto("h1", 27, caption="Esta con texto va sola")
+    id = vivos.recientes()[0]["id"]
+    html = web.get(f"/panel/chats/{id}").text
+    assert html.count('class="album suyo"') == 1 and "Escoger las 3" in html and "Pasar a texto" in html
+    una, ajena = hashlib.sha256(b"g1").hexdigest(), "0" * 64
+    html = web.get(f"/panel/pedidos/nuevo?chat={id}&foto={una}&foto={ajena}").text  # solo las escogidas, y que sean de ese chat
+    assert html.count('name="foto_chat"') == 1 and una in html and ajena not in html

@@ -343,6 +343,8 @@ class VistasPedidos:
                                    class_="miniaturas"),
                   p["fotos"] and h("a", icono("impresion"), "Armar hoja", href=enlace_hoja(
                       [f"/panel/pedidos/foto/{f['sha']}" for f in p["fotos"]], p["detalle"]), class_="boton"),
+                  p["fotos"] and p["tipo"] == "topper" and h("a", icono("topper"), "Hacer el topper", href=enlace_hoja(
+                      [f"/panel/pedidos/foto/{p['fotos'][0]['sha']}"], a="topper", nombre=p["datos"].get("nombre", ""), edad=p["datos"].get("edad", "")), class_="boton"),
                   not cerrado and h("details", h("summary", "Agregar foto", class_="boton"), h(
                       "form", csrf(sesion), oculto(que="foto"),
                       h("label", "Foto", h("input", type="file", name="fotos", accept="image/*", multiple=True, required=True)),
@@ -428,6 +430,7 @@ class VistasPedidos:
                     "/panel/calcular"),
                    dueno and ("mostrador", "Pantalla de los empleados", "Lo que ven al entrar: el mostrador", "/panel/mostrador"),
                    dueno and ("respuestas", "Respuestas listas", "Los mensajes que copian para contestar", "/panel/respuestas"),
+                   dueno and ("publicaciones", "IA para toppers", "La ayuda gratis de Cloudflare: conectarla y ver cuánto queda", "/panel/ia"),
                    dueno and ("chats", "WhatsApp", "Conectar las líneas y ver los chats", "/panel/chats/conexion"),
                    dueno and ("gente", "Equipo", "Quién puede entrar a los pedidos", "/panel/equipo"),
                    dueno and ("resultados", "Cómo van los pedidos", "Atrasos y qué piden más", "/panel/pedidos/numeros"),

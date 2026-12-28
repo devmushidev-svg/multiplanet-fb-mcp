@@ -270,8 +270,13 @@ En Linux o Mac es igual, con `python3 -m venv venv`, `venv/bin/python` y `export
 ### La pantalla de los empleados
 
 Quien entra con cuenta del equipo (Ajustes, Equipo) ve cuatro partes: **Mostrador** (los trabajos en columnas), **Armar hoja** (varias por
-página, medidas en centímetros o un póster en hojas), **Calcular** y **Respuestas**. Nada usa IA. En «Armar hoja» todo pasa en el navegador:
-la foto no se sube. Sus cuentas se prueban con `node --test tests/hoja.test.mjs` (pytest también las corre si hay Node).
+página, medidas en centímetros o un póster en hojas), **Calcular** y **Respuestas**. En «Armar hoja» todo pasa en el navegador:
+la foto no se sube. Sus cuentas se prueban con `node --test tests/*.test.mjs` (pytest también las corre si hay Node).
+
+El equipo entra sin contraseña por un enlace que siempre es el mismo (Ajustes, Equipo). Ese enlace no abre la cuenta del dueño.
+
+**Toppers** y **Foto a texto** usan la IA gratis de Cloudflare si el dueño la conecta en Ajustes. El panel cuenta las imágenes y se detiene
+antes de pasarse de lo gratis. La búsqueda de la imagen original usa Google Cloud Vision y es opcional.
 
 ### La oficina en 3D
 

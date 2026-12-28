@@ -512,6 +512,12 @@ class Chats(Base):
                 "SELECT foto FROM mensajes WHERE chat_id=? AND mio=0 AND foto IS NOT NULL AND cuando>=? ORDER BY cuando DESC LIMIT ?",
                 (chat, iso(self.reloj() - timedelta(days=7)), limite))))
 
+    def contenido(self, mensaje: int) -> str:
+        """Lo que dice un documento que mandaron, para corregirlo aparte."""
+        with self._conexion() as cx:
+            f = cx.execute("SELECT contenido FROM mensajes WHERE id=? AND borrado=0", (mensaje,)).fetchone()
+        return f[0] if f else ""
+
     def es_foto_de(self, chat: int, sha: str) -> bool:
         with self._conexion() as cx:
             return cx.execute("SELECT 1 FROM mensajes WHERE chat_id=? AND foto=? LIMIT 1", (chat, sha)).fetchone() is not None

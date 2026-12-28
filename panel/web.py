@@ -32,8 +32,10 @@ class Prohibido(Exception):
     pass
 
 
-def pagina(contenido: str, codigo: int = 200) -> HTMLResponse:
-    return HTMLResponse(contenido, codigo)
+def pagina(contenido: str, codigo: int = 200, fotos_de_afuera: bool = False) -> HTMLResponse:
+    """`fotos_de_afuera`: deja mostrar imágenes de otros sitios, solo en esa página."""
+    politica = CABECERAS["Content-Security-Policy"]
+    return HTMLResponse(contenido, codigo, {"Content-Security-Policy": politica.replace("blob:;", "blob: https:;")} if fotos_de_afuera else None)
 
 
 def ir(ruta: str, ok: str | None = None) -> RedirectResponse:

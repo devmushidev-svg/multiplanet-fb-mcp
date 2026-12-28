@@ -124,6 +124,22 @@ export function pdf(paginas) {
   return new Blob(partes, { type: "application/pdf" });
 }
 
+/** `hojas`: [{ cm: [ancho, alto], px: [ancho, alto], blob }] con cada página en JPEG. */
+export async function bajar(hojas, nombre) {
+  for (const h of hojas) h.jpeg = new Uint8Array(await h.blob.arrayBuffer());
+  const u = URL.createObjectURL(pdf(hojas));
+  Object.assign(document.createElement("a"), { href: u, download: nombre }).click();
+  setTimeout(() => URL.revokeObjectURL(u), 60000);
+}
+export async function imprimir(hojas) {
+  const [w, h] = hojas[0].cm, caja = document.createElement("div"), regla = new CSSStyleSheet(), raiz = document.documentElement;
+  caja.className = "para-imprimir"; document.adoptedStyleSheets = [regla];
+  regla.replaceSync(`@page { size: ${w}cm ${h}cm; margin: 0 } @media print { .para-imprimir img { width: ${w}cm; height: ${h - .02}cm } }`);
+  await Promise.all(hojas.map((x) => { const i = Object.assign(document.createElement("img"), { alt: "", src: URL.createObjectURL(x.blob) }); caja.append(i); return i.decode(); }));
+  document.body.append(caja); raiz.classList.add("imprimiendo"); print();
+  raiz.classList.remove("imprimiendo"); for (const i of caja.children) URL.revokeObjectURL(i.src); caja.remove(); document.adoptedStyleSheets = [];
+}
+
 const formulario = globalThis.document?.getElementById("armar");
 if (formulario) {
   const $ = (id) => document.getElementById(id), crear = (e, mas = {}) => Object.assign(document.createElement(e), mas), fotos = []; let plan = null, turno = 0, porFoto = null, pedido = new URLSearchParams({ tipo: "impresion" });
@@ -196,18 +212,8 @@ if (formulario) {
     return r;
   };
   const ocupado = (b, hacer) => async () => { if (!plan || b.disabled) return; const antes = [...b.childNodes]; b.disabled = true; b.textContent = "Un momento…"; try { await hacer(); } catch { $("problema").textContent = "No se pudo. Probá con menos hojas."; } b.replaceChildren(...antes); b.disabled = !plan; };
-  $("bajar").addEventListener("click", ocupado($("bajar"), async () => {
-    const hojas = await fabricar(); for (const h of hojas) h.jpeg = new Uint8Array(await h.blob.arrayBuffer());
-    const u = URL.createObjectURL(pdf(hojas)); crear("a", { href: u, download: "hoja-para-imprimir.pdf" }).click(); setTimeout(() => URL.revokeObjectURL(u), 60000);
-  }));
-  const regla = new CSSStyleSheet(); document.adoptedStyleSheets = [regla];
-  $("imprimir").addEventListener("click", ocupado($("imprimir"), async () => {
-    const hojas = await fabricar(), [w, h] = hojas[0].cm, caja = crear("div", { className: "para-imprimir" });
-    regla.replaceSync(`@page { size: ${w}cm ${h}cm; margin: 0 } @media print { .para-imprimir img { width: ${w}cm; height: ${h - .02}cm } }`);
-    await Promise.all(hojas.map((x) => { const i = crear("img", { alt: "", src: URL.createObjectURL(x.blob) }); caja.append(i); return i.decode(); }));
-    document.querySelector(".para-imprimir")?.remove(); document.body.append(caja); document.documentElement.classList.add("imprimiendo");
-    print(); document.documentElement.classList.remove("imprimiendo"); for (const i of caja.children) URL.revokeObjectURL(i.src); caja.remove(); regla.replaceSync("");
-  }));
+  $("bajar").addEventListener("click", ocupado($("bajar"), async () => bajar(await fabricar(), "hoja-para-imprimir.pdf")));
+  $("imprimir").addEventListener("click", ocupado($("imprimir"), async () => imprimir(await fabricar())));
 
   // lo que escribió el cliente llena los controles; la persona lo revisa y cambia lo que quiera
   const campos = formulario.elements, poner = (n, v) => { const x = [...campos[n]].find((y) => y.value === String(v)); if (x) x.checked = true; return !!x; };

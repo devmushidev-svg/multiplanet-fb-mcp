@@ -126,8 +126,7 @@ class VistasChats:
         if m["borrado"]:
             dentro = h("p", "Borró este mensaje", class_="aparte")
         else:
-            foto = m["foto"] and h("a", h("img", src=f"/panel/chats/foto/{m['foto']}?m=1", alt="Foto del chat", loading="lazy"),
-                                   href=f"/panel/chats/foto/{m['foto']}", target="_blank")
+            foto = m["foto"] and self._foto(m)
             que = NOMBRE_TIPO.get(m["tipo"], "Mensaje")
             if m["tipo"] == "document":
                 que += f" de {m['paginas']} {'página' if m['paginas'] == 1 else 'páginas'}" if m["paginas"] else {
@@ -140,19 +139,54 @@ class VistasChats:
                       m["texto"] and h("p", m["texto"])]
         return h("li", dentro, h("small", hora, bool(m["editado"] and not m["borrado"]) and " · editado"), class_="mio" if m["mio"] else "suyo")
 
+    @staticmethod
+    def _foto(m: dict) -> Html:
+        """La foto y, en la esquina, la casilla para escogerla."""
+        ruta = f"/panel/chats/foto/{m['foto']}"
+        return h("span", h("a", h("img", src=ruta + "?m=1", alt="Foto del chat", loading="lazy"), href=ruta, target="_blank"),
+                 h("label", h("input", type="checkbox", value=ruta, class_="escoge"), h("span", "Escoger esta foto", class_="oculto"), class_="casilla solo-js"), class_="foto-chat")
+
+    def _grupos(self, mensajes: list[dict]) -> list[list[dict]]:
+        """Junta las fotos que alguien mandó seguidas, como hace WhatsApp: misma persona, sin texto y con menos de 10 minutos entre una y otra."""
+        def sola(m):
+            return m["foto"] and not m["borrado"] and not m["texto"] and not m["anuncio"]
+        r: list[list[dict]] = []
+        for m in mensajes:
+            antes = r[-1][-1] if r else None
+            if antes and sola(m) and sola(antes) and m["mio"] == antes["mio"] and desde_iso(m["cuando"]) - desde_iso(antes["cuando"]) < timedelta(minutes=10) and (
+                    self._fecha(m) == self._fecha(antes)):
+                r[-1].append(m)
+            else:
+                r.append([m])
+        return r
+
+    def _fecha(self, m: dict):
+        return desde_iso(m["cuando"]).astimezone(self.c.tz).date()
+
+    def _album(self, grupo: list[dict]) -> Html:
+        hora = hora_12(f"{desde_iso(grupo[-1]['cuando']).astimezone(self.c.tz):%H:%M}")
+        return h("li", h("div", map(self._foto, grupo), class_="fotos-juntas"),
+                 h("div", h("small", f"{len(grupo)} fotos, {hora}"), h("button", f"Escoger las {len(grupo)}", type="button", class_="enlace todas solo-js"), class_="pie-album"),
+                 class_="album " + ("mio" if grupo[0]["mio"] else "suyo"))
+
     def _conversacion(self, sesion, c: dict) -> Html:
         cuerpo, dia = [], None
-        for m in c["mensajes"]:
+        for grupo in self._grupos(c["mensajes"]):
+            m = grupo[0]
             d = desde_iso(m["cuando"]).astimezone(self.c.tz)
             if d.date() != dia:
                 dia = d.date()
                 cuerpo.append(h("li", self.m.dia(d).capitalize(), class_="fecha"))
-            cuerpo.append(self._burbuja(m))
+            cuerpo.append(self._album(grupo) if len(grupo) > 1 else self._burbuja(m))
         espera = any(x["id"] == c["id"] for x in self.c.sin_responder())
         datos = " · ".join(filter(None, (mostrar_telefono(c["telefono"]) if c["nombre"] else "", self._linea(c))))
         return h("div",
                  h("header", h("a", icono("atras"), "Chats", href="/panel/chats", class_="volver"), h("h2", c["titulo"]), datos and h("p", datos)),
                  h("div", h("ol", cuerpo, class_="burbujas"), class_="rollo", tabindex="0", role="region", aria_label="Mensajes"),
+                 h("div", h("b", role="status"), h("div", (h("a", icono(i), n, href="#", data_a=a, class_="boton") for i, n, a in (
+                     ("impresion", "Armar hoja", "/panel/hoja"), ("topper", "Hacer topper", "/panel/topper"), ("documento", "Pasar a texto", "/panel/texto"),
+                     ("mas", "Anotar pedido", f"/panel/pedidos/nuevo?chat={c['id']}"))), h("button", "Bajar", type="button", class_="bajar"),
+                     h("button", "Quitar", type="button", class_="enlace ninguna"), class_="botones"), class_="escogidas", hidden=True),
                  h("footer", c["telefono"] and h("a", "Contestar en WhatsApp", href=f"https://wa.me/{c['telefono']}", target="_blank",
                                                  rel="noopener noreferrer", class_="boton principal"),
                    h("a", "Anotar pedido", href=f"/panel/pedidos/nuevo?chat={c['id']}", class_="boton"),
@@ -168,11 +202,13 @@ class VistasChats:
         return h("aside", c["propuestas"] and h("section", h("h2", "Pedido que encontré"),
                                                 h("div", (self.propuesta(sesion, p, True) for p in c["propuestas"]), class_="propuestas")),
                  h("section", h("h2", "Fotos y documentos", h("small", len(fotos) + len(papeles))),
-                   fotos and h("div", (h("a", h("img", src=f"/panel/chats/foto/{m['foto']}?m=1", alt=f"Foto del {self._cuando(m['cuando'])}",
-                                                loading="lazy"), href=f"/panel/chats/foto/{m['foto']}", target="_blank") for m in fotos), class_="muestras"),
+                   fotos and h("div", map(self._foto, fotos), class_="muestras"),
+                   fotos and h("p", "Marcá las que querás y abajo del chat salen las opciones.", class_="tenue solo-js"),
                    fotos and h("a", icono("impresion"), "Armar hoja con la última", href=enlace_hoja([f"/panel/chats/foto/{fotos[0]['foto']}"], dicho), class_="boton"),
+                   fotos and h("a", icono("topper"), "Hacer topper con la última", href=enlace_hoja([f"/panel/chats/foto/{fotos[0]['foto']}"], a="topper"), class_="boton"),
                    papeles and h("ul", (h("li", icono("documento"), h("span", m["nombre_archivo"] or "Documento", h("small", " · ".join(filter(None, (
-                       m["paginas"] and f"{m['paginas']} {'página' if m['paginas'] == 1 else 'páginas'}", self._cuando(m["cuando"])))))))
+                       m["paginas"] and f"{m['paginas']} {'página' if m['paginas'] == 1 else 'páginas'}", self._cuando(m["cuando"]))))),
+                                                          m["contenido"] and h("a", "Editar el texto", href=f"/panel/texto?mensaje={m['id']}")))
                        for m in papeles), class_="papeles"),
                    not fotos and not papeles and h("p", "No ha mandado ninguno que se pueda ver.", class_="tenue"), class_="mandado"), class_="ficha-chat")
 

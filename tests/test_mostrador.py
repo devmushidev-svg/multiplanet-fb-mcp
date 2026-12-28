@@ -56,7 +56,7 @@ def test_las_ideas_no_llevan_datos_del_cliente(web, ped):  # noqa: F811
 
 @pytest.mark.skipif(not shutil.which("node"), reason="hace falta Node para probar hoja.js")
 def test_las_cuentas_de_la_hoja():
-    r = subprocess.run(["node", "--test", str(Path(__file__).with_name("hoja.test.mjs"))], capture_output=True, text=True, timeout=60)
+    r = subprocess.run(["node", "--test", str(Path(__file__).with_name("hoja.test.mjs")), str(Path(__file__).with_name("topper.test.mjs"))], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout[-3000:]
 
 

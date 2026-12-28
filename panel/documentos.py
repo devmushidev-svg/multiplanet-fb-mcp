@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import zipfile
+from xml.sax.saxutils import escape
 
 SEGUNDOS = 20
 MEMORIA = 150 * 1024 * 1024  # el servicio entero tiene 250 MB
@@ -117,3 +118,25 @@ def _hijo() -> None:
 
 if __name__ == "__main__":
     _hijo()
+
+
+def a_word(texto: str, con_titulo: bool = False) -> bytes:
+    """Un .docx sencillo en carta y Arial 12, para seguirlo en Word. Un renglón, un párrafo."""
+    def parrafo(t: str, titulo: bool) -> str:
+        t = "".join(c for c in t if c == "\t" or c >= " " and not 0xD800 <= ord(c) <= 0xDFFF and c not in "\ufffe\uffff")
+        centro, negrita = ('<w:pPr><w:jc w:val="center"/></w:pPr>', "<w:b/>") if titulo else ("", "")
+        return (f'<w:p>{centro}<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>{negrita}<w:sz w:val="24"/></w:rPr>'
+                f'<w:t xml:space="preserve">{escape(t)}</w:t></w:r></w:p>')
+    cuerpo = "".join(parrafo(t, con_titulo and i == 0) for i, t in enumerate(texto.strip().splitlines()))
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+        inicio = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        z.writestr("[Content_Types].xml", inicio + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType='
+                   '"application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType='
+                   '"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+        z.writestr("_rels/.rels", inicio + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type='
+                   '"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+        z.writestr("word/document.xml", inicio + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + cuerpo +
+                   '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1417" w:right="1417" w:bottom="1417" w:left="1417" w:header="708" w:footer="708" '
+                   'w:gutter="0"/></w:sectPr></w:body></w:document>')
+    return b.getvalue()

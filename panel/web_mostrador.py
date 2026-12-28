@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 
+from .chats import Chats
 from .datos import Conflicto
+from .documentos import a_word
+from .ia import MAX_FOTO, IA
 from .pedidos import Pedidos
 from .vistas_mostrador import VistasMostrador
 from .web import Sitio, ir, pagina
 from .web_pedidos import AVISOS as DE_PEDIDOS
 
-AVISOS = DE_PEDIDOS | {"respuesta": ("bien", "Respuesta guardada."), "sin-respuesta": ("bien", "Respuesta quitada.")}
+AVISOS = DE_PEDIDOS | {"respuesta": ("bien", "Respuesta guardada."), "sin-respuesta": ("bien", "Respuesta quitada."),
+                       "ia": ("bien", "Conectada. Ya se pueden sacar figuras de las fotos."), "sin-ia": ("bien", "Desconectada."),
+                       "google": ("bien", "Llave de Google guardada. Probala con una foto en Toppers."), "sin-google": ("bien", "Llave de Google quitada.")}
 
 
-def registrar(sitio: Sitio, pedidos: Pedidos) -> None:
+def registrar(sitio: Sitio, pedidos: Pedidos, ia: IA, chats: Chats | None = None) -> None:
     ruta, ver = sitio.ruta, VistasMostrador(pedidos, sitio.vista)
 
     def aviso_de(request: Request):
@@ -44,3 +50,57 @@ def registrar(sitio: Sitio, pedidos: Pedidos) -> None:
         except Conflicto as e:
             return pagina(ver.respuestas(sesion, ("error", str(e))), 409)
         return ir("/panel/respuestas", "respuesta")
+
+    @ruta("/panel/topper", ["GET"], equipo=True)
+    async def topper(request, sesion):
+        return pagina(ver.topper(sesion, ia.lista(), ia.quedan(), ia.busca()), fotos_de_afuera=ia.busca())
+
+    @ruta("/panel/texto", ["GET", "POST"], equipo=True, maximo=400_000)
+    async def texto(request: Request, sesion, form=None):
+        if form is None:
+            m = request.query_params.get("mensaje", "")
+            previo = chats.contenido(int(m)) if chats and sesion["dueno"] and m.isascii() and m.isdecimal() and len(m) < 10 else ""
+            return pagina(ver.texto(sesion, ia.lista(), previo))
+        escrito = str(form.get("texto", ""))
+        if not escrito.strip():
+            return pagina(ver.texto(sesion, ia.lista(), "", ("error", "Todavía no hay nada escrito.")), 409)
+        return Response(a_word(escrito, form.get("titulo") == "1"), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        headers={"Content-Disposition": 'attachment; filename="texto.docx"'})
+
+    @ruta("/panel/ia/hacer", ["POST"], equipo=True, maximo=MAX_FOTO + 100_000)
+    async def ia_hacer(request: Request, sesion, form):
+        """Lo que pide topper.js. Contesta datos, no una página."""
+        que, archivo = form.get("que"), form.get("foto")
+        foto = await archivo.read() if hasattr(archivo, "read") else b""
+        try:
+            if que == "leer":
+                r = {"lee": await ia.leer(foto)}
+            elif que == "separar":
+                r = {"imagen": await ia.separar(foto, str(form.get("cual", "")))}
+            elif que == "parecidas":
+                r = await ia.parecidas(foto)
+            elif que == "transcribir":
+                r = {"texto": await ia.transcribir(foto)}
+            elif que == "crear":
+                r = {"imagen": await ia.crear(str(form.get("texto", "")))}
+            else:
+                raise Conflicto("Eso no se puede pedir.")
+        except Conflicto as e:
+            return JSONResponse({"error": str(e)}, 409)
+        return JSONResponse(r | {"quedan": ia.quedan()})
+
+    @ruta("/panel/ia", ["GET", "POST"])
+    async def ia_conexion(request: Request, sesion, form=None):
+        if form is None:
+            return pagina(ver.ia(sesion, ia.lista(), ia.quedan(), ia.busca(), aviso_de(request)))
+        try:
+            if form.get("que") == "desconectar":
+                ia.desconectar()
+                return ir("/panel/ia", "sin-ia")
+            if form.get("que") in ("google", "sin-google"):
+                await ia.conectar_google(str(form.get("llave", ""))) if form.get("que") == "google" else pedidos.ajustar(vision_llave="")
+                return ir("/panel/ia", form.get("que"))
+            await ia.conectar(str(form.get("cuenta", "")), str(form.get("llave", "")))
+        except Conflicto as e:
+            return pagina(ver.ia(sesion, ia.lista(), ia.quedan(), ia.busca(), ("error", str(e))), 409)
+        return ir("/panel/ia", "ia")

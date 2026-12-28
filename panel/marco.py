@@ -107,15 +107,17 @@ _PARTES = {  # pestañas dentro de una sección: (clave, nombre, ruta, clase)
     "publicaciones": (("publicaciones", "Lista", "/panel/borradores", ""), ("calendario", "Calendario", "/panel/calendario", ""),
                       ("resultados", "Resultados", "/panel/resultados", "")),
     "pedidos": (("pedidos", "Pedidos", "/panel/pedidos", ""), ("chats", "Chats", "/panel/chats", "")),
+    "hoja": (("hoja", "Fotos y pósters", "/panel/hoja", ""), ("topper", "Toppers y figuras", "/panel/topper", ""),
+             ("texto", "Foto a texto", "/panel/texto", "")),
     "chats": (("pedidos", "Pedidos", "/panel/pedidos", "solo-celular"), ("chats", "Chats", "/panel/chats", ""),
               ("aprendido", "Aprendido", "/panel/chats/aprendido", ""), ("conexion", "Conexión", "/panel/chats/conexion", "")),
 }
-_DENTRO = {"calendario": "publicaciones", "resultados": "publicaciones", "aprendido": "chats", "conexion": "chats"}
+_DENTRO = {"topper": "hoja", "texto": "hoja", "calendario": "publicaciones", "resultados": "publicaciones", "aprendido": "chats", "conexion": "chats"}
 
 
-def enlace_hoja(fotos: list[str], dicho: str = "") -> str:
+def enlace_hoja(fotos: list[str], dicho: str = "", a: str = "hoja", **mas: str) -> str:
     """Abre «Armar hoja» con estas fotos y lo que escribió el cliente. Todo va después del «#»: no llega al servidor."""
-    return "/panel/hoja#" + urlencode([("foto", f) for f in fotos[:12]] + ([("dicho", dicho[-600:])] if dicho else []))
+    return f"/panel/{a}#" + urlencode([("foto", f) for f in fotos[:12]] + [x for x in {"dicho": dicho[-600:], **mas}.items() if x[1]])
 
 
 class Marco:
@@ -147,7 +149,7 @@ class Marco:
     def _crear(self, sesion: dict) -> Html:
         cosas = [("detalle", "Anotar pedido", "/panel/pedidos/nuevo")]
         if self._todo(sesion):
-            cosas += [("impresion", "Armar hoja para imprimir", "/panel/hoja"), ("calcular", "Calcular impresión", "/panel/calcular"), ("productos", "Agregar producto", "/panel/productos#nuevo"),
+            cosas += [("impresion", "Armar hoja para imprimir", "/panel/hoja"), ("topper", "Hacer un topper", "/panel/topper"), ("documento", "Pasar una foto a texto", "/panel/texto"), ("calcular", "Calcular impresión", "/panel/calcular"), ("productos", "Agregar producto", "/panel/productos#nuevo"),
                       ("regla", "Enseñarles algo", "/panel/agentes#regla")]
         if len(cosas) == 1:
             return h("a", h("span", icono("mas"), class_="mas"), h("span", "Anotar", class_="dice"), href=cosas[0][2], class_="crear")
@@ -183,7 +185,7 @@ class Marco:
         enlaces = [h("a", icono({"publicaciones": "publicar"}.get(clave, clave)), h("span", nombre),
                      numeros.get(clave, 0) > 0 and h("b", numeros[clave], class_="globo"), href=ruta, class_=c or None,
                      aria_current="page" if clave == seccion or (clave == "chats" and grupo == "chats") or (
-                         clave == "mostrador" and seccion == "pedidos") else None,
+                         clave == "mostrador" and seccion == "pedidos") or (clave == "hoja" and grupo == "hoja") else None,
                      # en el celular hay menos secciones: calendario y resultados viven en Publicaciones, y los chats en Pedidos
                      data_dentro=clave == "publicaciones" and seccion in ("calendario", "resultados") or
                      clave == "pedidos" and grupo == "chats")

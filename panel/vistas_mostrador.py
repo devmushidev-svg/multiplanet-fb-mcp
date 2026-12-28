@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from . import pedidos as reglas
+from .archivos import LETRAS, url
 from .datos import DIAS_LARGOS, MESES, hora_12
 from .html import Html, h
 from .marco import Marco, csrf, dibujo, icono, oculto, vacio
@@ -112,6 +113,90 @@ class VistasMostrador:
                   h("p", "Al imprimir, dejá la escala en 100 % para que las medidas salgan exactas.", class_="tenue"), class_="vista-hoja"),
                 class_="armar", id="armar"),
             sesion=sesion, clase="de-hoja", guiones=("hoja.js",), junto=h("p", "La foto se queda en esta compu: no se sube a ningún lado."))
+
+    # -- toppers y figuras -----------------------------------------------------------------
+
+    def topper(self, sesion, con_ia: bool, quedan: int, con_google: bool = False) -> Html:
+        """Rehace el topper de una foto: cada figura suelta, con el nombre y los años nuevos. La IA solo saca las figuras; las letras las pone el panel."""
+        return self.m.pagina(
+            "topper", "Toppers y figuras", h("noscript", h("p", "Esta pantalla necesita JavaScript.")), h(
+                "form", csrf(sesion),
+                h("div",
+                  h("label", h("span", icono("publicaciones"), "Foto que mandó el cliente"), h("small", "Pegala con Ctrl + V, arrastrala o tocá para elegirla."),
+                    h("input", type="file", id="archivos", accept="image/*"), class_="soltar"),
+                  h("div", h("canvas", id="original", width=1, height=1), h("div", h("button", icono("topper"), "Sacar las figuras", type="button", id="sacar", class_="principal", disabled=not con_ia),
+                    con_ia and h("button", "Sacarlas juntas, como en la foto", type="button", id="juntas"),
+                    h("button", "Ya tiene fondo blanco", type="button", id="blanca"),
+                    h("p", f"Quedan {quedan} imágenes gratis hoy." if con_ia else "La IA todavía no está conectada. Con una imagen de fondo blanco sí se puede.", class_="tenue", id="quedan")),
+                    class_="foto-topper", id="foto-topper", hidden=True),
+                  h("details", h("summary", "Buscar la imagen oficial"),
+                    h("div", h("label", "Personaje", h("input", id="personaje", maxlength=80, autocomplete="off", placeholder="Nombre del personaje")),
+                      h("div", h("a", icono("buscar"), "Google Imágenes", href="https://www.google.com/search?udm=2", target="_blank", rel="noopener noreferrer", id="google", class_="boton"),
+                        con_google and h("button", "Buscar por la foto", type="button", id="parecidas"), class_="botones"), class_="ficha"),
+                    h("div", id="halladas", class_="muestras"),
+                    h("p", "En la imagen que te guste: clic derecho, «Copiar imagen», y pegala aquí con Ctrl + V. Si tiene fondo blanco, tocá «Ya tiene fondo blanco».", class_="tenue"),
+                    class_="mas", id="oficial"),
+                  con_ia and h("details", h("summary", "O pedir un dibujo nuevo"), h("label", "¿Qué dibujo?", h("input", name="crear", maxlength=300, autocomplete="off",
+                                                                                                         placeholder="Un astronauta bebé con un cohete")),
+                               h("button", "Dibujar", type="button", id="dibujar"), class_="mas"),
+                  h("p", id="problema", class_="malo", role="alert"),
+                  h("div", h("label", "Nombre", h("input", name="nombre", maxlength=30, autocomplete="off")), h("label", "Años o número", h("input", name="edad", maxlength=6, autocomplete="off")), class_="dos"),
+                  h("fieldset", h("legend", "Letra"), h("div", (h("label", h("input", type="radio", name="letra", value=v, checked=v == "pacifico"), h("span", n, class_=f"l-{v}")) for v, n in (
+                      ("pacifico", "Valentina"), ("lobster", "Valentina"), ("great-vibes", "Valentina"), ("fredoka", "Valentina"), ("chewy", "Valentina"), ("luckiest-guy", "Valentina"))), class_="elegibles")),
+                  h("div", h("label", "Color del nombre", h("input", type="color", name="color_nombre", value="#7b3fb5")), h("label", "Color del número", h("input", type="color", name="color_edad", value="#d4a017")), class_="dos"),
+                  h("label", "Ancho de todo el topper (cm)", h("input", type="number", name="ancho", value=14, min=4, max=40, step="0.5"),
+                    h("small", "Para un pastel de 15 a 18 cm va bien de 12 a 14; para uno de 20 a 22, de 15 a 17.")),
+                  h("ul", id="piezas", class_="fotos-hoja"),
+                  h("details", h("summary", "Más opciones"),
+                    h("fieldset", h("legend", "Papel"), h("div", (h("label", h("input", type="radio", name="papel", value=v, checked=v == "carta"), h("span", n)) for v, n in PAPELES), class_="elegibles")),
+                    h("div", h("label", "Orilla blanca (cm)", h("input", type="number", name="orilla", value="0.25", min=0, max=1, step="0.05")),
+                      h("label", "Cuántos toppers", h("input", type="number", name="copias", value=1, min=1, max=50)), class_="dos"),
+                    h("label", h("input", type="checkbox", name="clara"), "La figura es blanca o muy clara (limpiar menos)", class_="opcion"), class_="mas"),
+                  class_="controles"),
+                h("div", h("p", "Aquí vas a ver las piezas acomodadas.", id="resumen", role="status"), h("div", id="hojas", class_="hojas"),
+                  h("div", h("button", icono("impresion"), "Imprimir", type="button", id="imprimir", class_="principal", disabled=True), h("button", "Bajar PDF", type="button", id="bajar", disabled=True),
+                    h("a", "Anotar pedido", href="/panel/pedidos/nuevo?tipo=topper", id="anotar", class_="boton"), class_="botones"),
+                  h("p", "Cada pieza sale suelta, con su orilla para recortar. Imprimí a escala 100 %.", class_="tenue"), class_="vista-hoja"),
+                class_="armar", id="topper", data_hoja=url("hoja.js"), data_letras=" ".join(url(f"{n}.woff2") for n in LETRAS)),
+            sesion=sesion, clase="de-hoja", guiones=("topper.js",))
+
+    def texto(self, sesion, con_ia: bool, previo: str = "", aviso=None) -> Html:
+        return self.m.pagina(
+            "texto", "Foto a texto", h("noscript", h("p", "Esta pantalla necesita JavaScript.")), h(
+                "form", csrf(sesion),
+                h("div", h("label", h("span", icono("documento"), "Fotos de la hoja"), h("small", "Pegalas con Ctrl + V, arrastralas o tocá para elegirlas. Se leen en orden."),
+                           h("input", type="file", id="archivos", accept="image/*", multiple=True), class_="soltar"),
+                  h("p", id="problema", class_="malo", role="alert"), h("div", id="fotos", class_="fotos-texto"), class_="controles"),
+                h("div", h("p", id="estado", role="status", class_="tenue"),
+                  h("label", "Texto", h("textarea", previo, name="texto", rows=22, maxlength=100000, spellcheck="true", lang="es")),
+                  h("label", h("input", type="checkbox", name="titulo", value="1"), "El primer renglón es el título", class_="opcion"),
+                  h("div", h("button", "Bajar Word", class_="principal"), h("button", icono("impresion"), "Imprimir o guardar PDF", type="button", id="imprimir"),
+                    h("button", "Copiar", type="button", id="copiar"), class_="botones"), class_="vista-hoja"),
+                class_="armar", id="texto", method="post", action="/panel/texto", data_ia=con_ia or None),
+            sesion=sesion, aviso=aviso, clase="de-hoja", guiones=("texto.js",))
+
+    def ia(self, sesion, con_ia: bool, quedan: int, con_google: bool = False, aviso=None) -> Html:
+        paso = lambda t, *d: h("li", h("b", t), h("p", *d))  # noqa: E731
+        form = h("form", csrf(sesion), oculto(que="conectar"), h("label", "Account ID", h("input", name="cuenta", required=True, maxlength=40, autocomplete="off")),
+                 h("label", "Llave (API Token)", h("input", type="password", name="llave", required=True, maxlength=300, autocomplete="off"), h("small", "Se guarda en tu servidor y no se vuelve a mostrar.")),
+                 h("button", "Conectar", class_="principal"), method="post", action="/panel/ia", class_="ficha", data_una_vez=True)
+        return self.m.pagina(
+            "ajustes", "IA para toppers",
+            con_ia and h("section", h("h2", "Conectada"), h("p", f"Quedan {quedan} imágenes gratis hoy. El panel se detiene solo antes de pasarse."),
+                         h("form", csrf(sesion), oculto(que="desconectar"), h("button", "Desconectar"), method="post", action="/panel/ia")),
+            not con_ia and h("section", h("h2", "Cómo se conecta"), h("ol", paso("Entrá a Cloudflare", h("a", "dash.cloudflare.com", href="https://dash.cloudflare.com/?to=/:account/ai/workers-ai", target="_blank",
+                rel="noopener noreferrer"), ", en AI, Workers AI."), paso("Tocá «Use REST API»", "Ahí mismo creás la llave con «Create a Workers AI API Token»."),
+                paso("Copiá los dos datos", "La llave y el Account ID, y pegalos aquí."), class_="pasos-conexion")),
+            h("section", form) if not con_ia else h("details", h("summary", "Cambiar la llave"), form, class_="mas"),
+            h("section", h("h2", "Buscar la imagen original", h("small", "Conectada" if con_google else "Opcional")),
+              h("p", "Con una llave de Google Cloud Vision, el panel busca en internet dónde sale esa misma imagen. Google da 1,000 búsquedas gratis al mes y puede pedir "
+                     "una tarjeta; el panel se detiene en 900. Sin esto igual se puede buscar por nombre en Google Imágenes.", class_="tenue"),
+              h("form", csrf(sesion), oculto(que="sin-google"), h("button", "Quitar la llave de Google"), method="post", action="/panel/ia") if con_google else
+              h("form", csrf(sesion), oculto(que="google"), h("label", "Llave de Google Cloud", h("input", type="password", name="llave", required=True, maxlength=100, autocomplete="off", placeholder="AIza…")),
+                h("button", "Guardar llave"), method="post", action="/panel/ia", class_="ficha", data_una_vez=True)),
+            h("section", h("h2", "Qué se manda"), h("p", "Solo la foto que alguien elija y toque «Sacar las figuras». Cloudflare dice que no la guarda ni entrena con ella. "
+                                                        "No uses fotos donde salgan niños.")),
+            sesion=sesion, aviso=aviso, clase="angosta", volver="/panel/ajustes")
 
     # -- respuestas listas -----------------------------------------------------------------
 

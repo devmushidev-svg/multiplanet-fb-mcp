@@ -11,7 +11,7 @@ from starlette.responses import FileResponse
 
 from . import paginas
 from .datos import Conflicto, NoExiste
-from .pedidos import METODOS, TIPOS, Pedidos
+from .pedidos import MAX_FOTOS, METODOS, TIPOS, Pedidos
 from .precios import a_centavos
 from .vistas_chats import VistasChats
 from .vistas_pedidos import VistasPedidos
@@ -66,7 +66,10 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ver_chats: VistasChats | None = No
         if not ver_chats or not sesion["dueno"] or not (id("chat") or id("propuesta")):
             return {}, secrets.token_urlsafe(16)
         p = ver_chats.c.propuesta(id("propuesta")) if id("propuesta") else None
-        return (ver_chats.prellenar(ver_chats.c.chat(p["chat_id"] if p else id("chat")), p),
+        sabe = ver_chats.prellenar(ver_chats.c.chat(p["chat_id"] if p else id("chat")), p)
+        # las que la persona escogió en el chat van en lugar de las que se adivinan
+        elegidas = [s for s in dict.fromkeys(v.getlist("foto") + v.getlist("foto_chat")) if ver_chats.c.es_foto_de(sabe["chat"], str(s))]
+        return (sabe | ({"fotos_chat": elegidas[:MAX_FOTOS]} if elegidas else {}),
                 f"propuesta-{p['id']}-{p['creado'].translate(str.maketrans('', '', ':-.+TZ'))}"[:60] if p else secrets.token_urlsafe(16))
 
     # -- lista y ficha ---------------------------------------------------------------------

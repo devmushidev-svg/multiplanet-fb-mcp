@@ -96,6 +96,8 @@ INSERT INTO respuestas (titulo, texto) VALUES
 ('Revisar antes de imprimir', 'Le mando la muestra. Revise bien los nombres, las fechas y los números. Si todo está bien me confirma y lo imprimo.');
 """, """
 CREATE TABLE enlace (id INTEGER PRIMARY KEY CHECK (id=1), secreto TEXT NOT NULL);  -- el enlace con el que entra el equipo: siempre el mismo
+""", """
+CREATE TABLE ajustes (clave TEXT PRIMARY KEY, valor TEXT NOT NULL);
 """]
 
 
@@ -191,7 +193,10 @@ class Pedidos(Base):
     def __init__(self, carpeta: Path, tz: ZoneInfo, reloj=None):
         self.tz, self.fotos = tz, carpeta / "pedidos-fotos"
         self.fotos.mkdir(parents=True, exist_ok=True)
-        super().__init__(carpeta / "pedidos.db", reloj)
+        ruta = carpeta / "pedidos.db"
+        ruta.touch(mode=0o600)
+        ruta.chmod(0o600)  # guarda el enlace del equipo y la llave de la IA: que solo la lea el servicio
+        super().__init__(ruta, reloj)
 
     def _migraciones(self) -> list[str]:
         return MIGRACIONES
@@ -548,6 +553,15 @@ class Pedidos(Base):
     def equipo(self) -> list[dict]:
         with self._conexion() as cx:
             return [dict(f) for f in cx.execute("SELECT nombre, activo, creado FROM usuarios ORDER BY activo DESC, nombre")]
+
+    def ajuste(self, clave: str) -> str:
+        with self._conexion() as cx:
+            f = cx.execute("SELECT valor FROM ajustes WHERE clave=?", (clave,)).fetchone()
+        return f[0] if f else ""
+
+    def ajustar(self, **valores: str) -> None:
+        with self.tx() as cx:
+            cx.executemany("INSERT OR REPLACE INTO ajustes VALUES (?,?)", valores.items())
 
     def enlace(self, nuevo: bool = False) -> str:
         """La parte secreta del enlace del equipo. Se crea una vez y no cambia, salvo que el dueño lo pida."""
