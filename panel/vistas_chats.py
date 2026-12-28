@@ -110,7 +110,7 @@ class VistasChats:
         return self.m.pagina(  # en la compu se ve de una vez el que más espera; en el celular, solo la lista
             "chats", "Chats", self._buzon(sesion, q, primero and primero["id"]),
             self._conversacion(sesion, primero) if primero else h("div", vacio("Elegí un chat de la lista.", dibujo="chats"), class_="conversa"),
-            primero and self._al_lado(sesion, primero), sesion=sesion, aviso=aviso, clase="mesa", entera=True, guiones=("trabajo.js",))
+            primero and self._al_lado(sesion, primero), sesion=sesion, aviso=aviso, clase="mesa", entera=True, guiones=("trabajo.js", "conversa.js"))
 
     def _problema(self):
         if falla := self.c.ajuste("falla"):
@@ -122,7 +122,7 @@ class VistasChats:
 
     # -- un chat ---------------------------------------------------------------------------
 
-    def _burbuja(self, m: dict) -> Html:
+    def _burbuja(self, m: dict, avance: str = "") -> Html:
         hora = hora_12(f"{desde_iso(m['cuando']).astimezone(self.c.tz):%H:%M}")
         if m["borrado"]:
             dentro = h("p", "Borró este mensaje", class_="aparte")
@@ -138,7 +138,7 @@ class VistasChats:
                       (m["tipo"] == "document" or m["tipo"] != "text" and not foto) and h("p", que, m["nombre_archivo"] and f": {m['nombre_archivo']}", class_="aparte"),
                       m["contenido"] and h("details", h("summary", "Lo que dice"), h("p", m["contenido"][:3000]), class_="dice"),
                       m["texto"] and h("p", m["texto"])]
-        return h("li", dentro, h("small", hora, bool(m["editado"] and not m["borrado"]) and " · editado"), class_="mio" if m["mio"] else "suyo")
+        return h("li", dentro, h("small", hora, bool(m["editado"] and not m["borrado"]) and " · editado", avance and " · " + {"leido": "leído"}.get(avance, avance)), class_="mio" if m["mio"] else "suyo")
 
     @staticmethod
     def _foto(m: dict, puesta: bool = False) -> Html:
@@ -170,7 +170,7 @@ class VistasChats:
                  h("div", h("small", f"{len(grupo)} fotos, {hora}"), h("button", f"Escoger las {len(grupo)}", type="button", class_="enlace todas solo-js"), class_="pie-album"),
                  class_="album " + ("mio" if grupo[0]["mio"] else "suyo"))
 
-    def _conversacion(self, sesion, c: dict) -> Html:
+    def burbujas(self, c: dict) -> Html:
         cuerpo, dia = [], None
         for grupo in self._grupos(c["mensajes"]):
             m = grupo[0]
@@ -178,14 +178,28 @@ class VistasChats:
             if d.date() != dia:
                 dia = d.date()
                 cuerpo.append(h("li", self.m.dia(d).capitalize(), class_="fecha"))
-            cuerpo.append(self._album(grupo) if len(grupo) > 1 else self._burbuja(m))
+            cuerpo.append(self._album(grupo) if len(grupo) > 1 else self._burbuja(m, c["avances"].get(m["id"], "")))
+        ultimo = c["mensajes"][-1]["cuando"] if c["mensajes"] else ""
+        cuerpo += [h("li", x["texto"] and h("p", x["texto"]), h("small", "No salió. " if x["estado"] == "falla" else "No sé si salió. ", x["motivo"]), class_="mio fallo") for x in c["fallidas"] if x["creado"] >= ultimo]
+        return h("ol", cuerpo, class_="burbujas")
+
+    def _contestar(self, sesion, c: dict) -> Html:
+        """La caja para contestar ahí mismo. WhatsApp la permite hasta 24 horas después del último mensaje del cliente."""
+        if self.c.hasta_cuando(c):
+            return h("form", csrf(sesion), h("label", icono("mas"), h("span", "Mandar una foto o un PDF", class_="oculto"), h("input", type="file", name="archivo", accept="image/*,application/pdf"), class_="adjuntar"),
+                     h("div", h("p", h("span"), h("button", "Quitar", type="button", class_="enlace"), class_="adjunto", hidden=True),
+                       h("textarea", name="texto", rows=1, maxlength=4096, placeholder="Escribí tu respuesta", aria_label="Tu respuesta"), class_="escribir"),
+                     h("button", icono("publicar"), h("span", "Enviar"), class_="principal"), h("p", class_="malo", role="alert"), id="contestar", data_wa=c["telefono"] and f"https://wa.me/{c['telefono']}" or None, data_ruta=f"/panel/chats/{c['id']}")
+        return [self.c.ajuste("llave") and c["mensajes"] and h("small", "Escribió hace más de 24 horas. A esta altura, WhatsApp solo deja contestar desde su app."),
+                c["telefono"] and h("a", "Abrir en WhatsApp", href=f"https://wa.me/{c['telefono']}", target="_blank", rel="noopener noreferrer", class_="boton principal")]
+
+    def _conversacion(self, sesion, c: dict) -> Html:
         espera = any(x["id"] == c["id"] for x in self.c.sin_responder())
         datos = " · ".join(filter(None, (mostrar_telefono(c["telefono"]) if c["nombre"] else "", self._linea(c))))
         return h("div",
                  h("header", h("a", icono("atras"), "Chats", href="/panel/chats", class_="volver"), h("h2", c["titulo"]), datos and h("p", datos)),
-                 h("div", h("ol", cuerpo, class_="burbujas"), class_="rollo", tabindex="0", role="region", aria_label="Mensajes"),
-                 h("footer", c["telefono"] and h("a", "Contestar en WhatsApp", href=f"https://wa.me/{c['telefono']}", target="_blank",
-                                                 rel="noopener noreferrer", class_="boton principal"),
+                 h("div", self.burbujas(c), class_="rollo", tabindex="0", role="region", aria_label="Mensajes"),
+                 h("footer", self._contestar(sesion, c),
                    h("a", "Lo que pidió", href="#trabajo", class_="boton solo-celular"),
                    espera and h("form", csrf(sesion), oculto(que="ya"), h("button", "Ya está"), method="post",
                                 action=f"/panel/chats/{c['id']}", data_una_vez=True)), class_="conversa")
@@ -216,7 +230,7 @@ class VistasChats:
 
     def chat(self, sesion, c: dict, aviso=None) -> Html:
         return self.m.pagina("chats", c["titulo"], self._buzon(sesion, "", c["id"]), self._conversacion(sesion, c), self._al_lado(sesion, c),
-                             sesion=sesion, aviso=aviso, clase="mesa un-chat", entera=True, guiones=("trabajo.js",))
+                             sesion=sesion, aviso=aviso, clase="mesa un-chat", entera=True, guiones=("trabajo.js", "conversa.js"))
 
     # -- lo aprendido ----------------------------------------------------------------------
 

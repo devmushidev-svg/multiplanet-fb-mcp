@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import io
 import json
+import os
 import re
 import time
 import zipfile
@@ -23,7 +24,8 @@ from panel.ia import IA
 from panel.chats import Chats, es_despedida, tapar
 from panel.datos import Conflicto
 from panel.escucha import CAMINO, Escucha
-from panel.waia import Waia
+from panel.paso import CAMINO as DE_PASO, Paso
+from panel.waia import Falla, Waia
 from test_agentes import caminos, llamar  # noqa: F401
 from test_paginas_pedidos import equipo, ped  # noqa: F401
 
@@ -488,7 +490,7 @@ def test_chats_en_tres_columnas(web, vivos):
     vivos.recibir(recien("t1", type="text", text={"body": "Primero"}, de="50400000001"))
     vivos.recibir(recien("t2", type="text", text={"body": "<b>Segundo</b>"}, de="50400000002"))
     lista = web.get("/panel/chats").text  # la lista abre de una vez el que más espera
-    assert "2 esperan respuesta" in lista and "Contestar en WhatsApp" in lista and "Lo que pidió" in lista
+    assert "2 esperan respuesta" in lista and "Abrir en WhatsApp" in lista and "Lo que pidió" in lista
     assert len(re.findall(r'class="fila-chat[^"]*" aria-current="true"', lista)) == 1 and "<b>Segundo</b>" not in lista
     buscado = web.get("/panel/chats?q=Primero").text
     assert "Elegí un chat" in buscado and buscado.count("fila-chat") == 1
@@ -559,3 +561,114 @@ def test_el_dueno_abre_el_pdf_y_lo_demas_solo_se_baja(web, vivos):
     assert web.get(f"/panel/chats/documento/{ids['d1']['id']}").status_code == 404  # si el cliente lo borró, aquí tampoco se abre
     vivos.borrar_todo()
     assert not list(vivos.papeles.iterdir())
+
+
+class DeMentira(Waia):
+    """Un WAIA que anota lo que le piden mandar y contesta lo que se le diga."""
+    mandados, respuesta = [], (200, {"id": "msg_1", "wamid": "wamid.1", "status": "sent"})
+
+    def __init__(self, llave):
+        def contesta_(r):
+            if r.url.path.endswith("/messages"):
+                self.mandados.append((json.loads(r.content), r.headers["idempotency-key"]))
+                if isinstance(self.respuesta, Exception):
+                    raise self.respuesta
+                return httpx.Response(self.respuesta[0], json=self.respuesta[1])
+            return httpx.Response(200, json={})
+        super().__init__(llave, httpx.MockTransport(contesta_))
+
+
+@pytest.fixture
+def sale(chats, tmp_path):
+    chats.ajustar(llave="wc_live_inventada", secreto=SECRETO)
+    DeMentira.mandados, DeMentira.respuesta = [], (200, {"id": "msg_1", "wamid": "wamid.1", "status": "sent"})
+    return Escucha(chats, "https://ejemplo.test", DeMentira, Paso(tmp_path, "https://ejemplo.test"))
+
+
+CLAVE = "clave-de-prueba-0001"
+
+
+def test_contesta_una_sola_vez_y_sigue_el_avance(chats, sale):
+    chats.recibir(llega("m1"))
+    for _ in range(2):  # dos toques seguidos
+        asyncio.run(sale.contestar(1, " Sí, con gusto ", CLAVE))
+    assert DeMentira.mandados == [({"connectionId": "conn_1", "to": CLIENTE, "type": "text", "text": {"body": "Sí, con gusto"}}, CLAVE)]
+    chats.recibir(contesta("wamid.1", "Sí, con gusto"))  # si WhatsApp también manda la copia, no se repite
+    c = chats.chat(1)
+    assert [m["texto"] for m in c["mensajes"] if m["mio"]] == ["Sí, con gusto"] and chats.sin_responder() == []
+    for i, estado in enumerate(("read", "delivered")):  # pueden llegar en desorden
+        chats.recibir(sobre(f"evt_s{i}", "message.status", {"messageId": "wamid.1", "connectMessageId": "msg_1", "status": estado}))
+    assert list(chats.chat(1)["avances"].values()) == ["leido"]
+    chats.recibir(sobre("evt_s9", "message.status", {"messageId": "wamid.otro", "status": "read", "origin": "device"}))
+
+
+def test_si_no_sale_el_cliente_sigue_esperando(chats, sale):
+    chats.recibir(llega("m1"))
+    DeMentira.respuesta = (422, {"error": {"code": "META_REJECTED", "details": {"metaCode": 131042}}})
+    with pytest.raises(Falla, match="pago"):
+        asyncio.run(sale.contestar(1, "Hola", CLAVE))
+    c = chats.chat(1)
+    assert len(c["mensajes"]) == 1 and "pago" in c["fallidas"][0]["motivo"] and len(chats.sin_responder()) == 1
+    DeMentira.respuesta = (202, {"id": "msg_2", "status": "queued"})  # lo aceptan y a última hora no pasa
+    asyncio.run(sale.contestar(1, "Hola otra vez", CLAVE + "b"))
+    assert chats.sin_responder() == []
+    chats.recibir(sobre("evt_f", "message.status", {"messageId": "msg_2", "status": "failed", "stage": "send", "failureCode": "WINDOW_24H_EXPIRED"}))
+    assert len(chats.sin_responder()) == 1 and "24 horas" in chats.chat(1)["fallidas"][1]["motivo"]
+
+
+def test_si_se_corta_se_repite_con_la_misma_clave(chats, sale):
+    chats.recibir(llega("m1"))
+    DeMentira.respuesta = httpx.ReadTimeout("se cortó")
+    with pytest.raises(Falla) as e:
+        asyncio.run(sale.contestar(1, "Hola", CLAVE))
+    assert e.value.codigo == 0 and chats.chat(1)["fallidas"][0]["estado"] == "mandando" and len(chats.sin_responder()) == 1
+    DeMentira.respuesta = (202, {"id": "msg_3", "status": "queued"})
+    asyncio.run(sale.contestar(1, "Hola", CLAVE))
+    chats.recibir(contesta("wamid.3", "Hola", 0))  # llega la copia, y se junta con lo que ya estaba
+    assert {k for _, k in DeMentira.mandados} == {CLAVE} and len(chats.chat(1)["mensajes"]) == 2 and not chats.chat(1)["fallidas"]
+
+
+def test_despues_de_24_horas_no_se_intenta(chats, sale):
+    chats.recibir(llega("m1", 60 * 25))
+    for texto in ("Hola", ""):
+        with pytest.raises(Conflicto):
+            asyncio.run(sale.contestar(1, texto, CLAVE))
+    assert DeMentira.mandados == [] and chats.hasta_cuando(chats.chat(1)) is None
+
+
+def test_manda_fotos_y_pdf_con_una_direccion_que_vence(chats, sale):
+    chats.recibir(llega("m1"))
+    asyncio.run(sale.contestar(1, "La muestra", CLAVE, jpg(), "x.jpg"))
+    DeMentira.respuesta = (200, {"id": "msg_9", "wamid": "wamid.9", "status": "sent"})
+    asyncio.run(sale.contestar(1, "", CLAVE + "b", b"%PDF-1.4 falso", "coti/<zación>.pdf"))
+    foto, pdf = (m[0] for m in DeMentira.mandados)
+    assert foto["image"]["caption"] == "La muestra" and pdf["document"]["filename"] == "cotización.pdf" and "caption" not in pdf["document"]
+    assert [bool(m["foto"]) for m in chats.chat(1)["mensajes"]] == [False, True, False]
+    web_ = TestClient(Starlette(routes=[Route(DE_PASO, sale.paso.dar)]))
+    camino = foto["image"]["link"].removeprefix("https://ejemplo.test")
+    r = web_.get(camino)
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and len(r.content) < 5 * 1024 * 1024
+    assert web_.get("/whatsapp/paso/..%2f..%2fchats.db").status_code == 404 and web_.get("/whatsapp/paso/" + "a" * 43 + ".jpg").status_code == 404
+    for a in sale.paso.carpeta.iterdir():
+        os.utime(a, (1, 1))
+    assert web_.get(camino).status_code == 404
+    with pytest.raises(Conflicto):
+        asyncio.run(sale.contestar(1, "x", CLAVE + "c", b"MZ no es una foto", "virus.exe"))
+
+
+def test_la_caja_y_la_pagina_al_dia(web, vivos):
+    vivos.recibir(recien("m1", type="text", text={"body": "Hola <b>"}))
+    id = vivos.recientes()[0]["id"]
+    vivos.ajustar(llave=None)
+    assert 'id="contestar"' not in web.get(f"/panel/chats/{id}").text
+    assert web.enviar(f"/panel/chats/{id}/contestar", texto="Hola", llave=CLAVE).status_code == 409
+    vivos.ajustar(llave="wc_live_inventada")
+    assert 'id="contestar"' in web.get(f"/panel/chats/{id}").text
+    d = web.get(f"/panel/chats/{id}/nuevos").json()
+    assert "Hola &lt;b&gt;" in d["html"] and "html" not in web.get(f"/panel/chats/{id}/nuevos?h={d['huella']}").json()
+    assert web.post(f"/panel/chats/{id}/contestar").status_code == 403
+
+
+def test_el_equipo_no_contesta_chats(equipo, vivos):  # noqa: F811
+    vivos.recibir(recien("m1"))
+    assert equipo.enviar("/panel/chats/1/contestar", texto="Hola", llave=CLAVE).status_code == 403 and equipo.get("/panel/chats/1/nuevos").status_code == 303

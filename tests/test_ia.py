@@ -203,3 +203,8 @@ def test_solo_el_panel_puede_abrir_las_herramientas_al_lado(equipo):  # noqa: F8
         sola, junto = equipo.get(ruta), equipo.get(ruta + "?al-lado=1")
         assert "frame-ancestors 'none'" in sola.headers["content-security-policy"] and sola.headers["x-frame-options"] == "DENY" and 'class="tabs"' in sola.text
         assert "frame-ancestors 'self'" in junto.headers["content-security-policy"] and junto.headers["x-frame-options"] == "SAMEORIGIN" and 'class="tabs"' not in junto.text
+
+
+def test_el_enlace_para_buscar_la_foto_solo_en_el_panel_de_verdad(equipo):  # noqa: F811
+    r = equipo.enviar("/panel/ia/hacer", que="enlace")
+    assert r.status_code == 409 and "error" in r.json()

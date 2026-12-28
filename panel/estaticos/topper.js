@@ -85,7 +85,7 @@ export function medidas(lee, forma, ancho, cuantas) {
 const formulario = globalThis.document?.getElementById("topper");
 if (formulario) {
   const $ = (id) => document.getElementById(id), crear = (e, mas = {}) => Object.assign(document.createElement(e), mas), campos = formulario.elements;
-  const { PAPEL, bajar, imprimir, recortar, traer } = await import(formulario.dataset.hoja);
+  const { PAPEL, bajar, imprimir, ocupar, recortar, traer } = await import(formulario.dataset.hoja);
   const nombres = { pacifico: "Pacifico", lobster: "Lobster", "luckiest-guy": "Luckiest Guy", "great-vibes": "Great Vibes", fredoka: "Fredoka", chewy: "Chewy" };
   await Promise.all(formulario.dataset.letras.split(" ").map((u) => { const f = new FontFace(nombres[u.match(/([\w-]+)\.woff2/)[1]], `url(${u})`); document.fonts.add(f); return f.load(); })).catch(() => {});
 
@@ -175,7 +175,7 @@ if (formulario) {
   };
   const jpeg = () => { const e = Math.min(1, 1024 / Math.max(foto.width, foto.height)), [c, x] = lienzo(foto.width * e, foto.height * e); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(foto, 0, 0, c.width, c.height); return new Promise((ok) => c.toBlob(ok, "image/jpeg", .88)); };
   const abrir = async (b64) => createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: "image/jpeg" }));
-  const con = (b, hacer) => async () => { if (b.disabled) return; const antes = [...b.childNodes]; b.disabled = true; b.textContent = "Un momento…"; decir(); try { await hacer(); } catch (e) { decir(e.message || "No se pudo. Probá otra vez."); } b.replaceChildren(...antes); b.disabled = false; if (b.id === "imprimir" || b.id === "bajar") b.disabled = !plan; };
+  const con = (b, hacer) => async () => { if (b.disabled) return; const antes = [...b.childNodes]; b.disabled = true; b.textContent = "Un momento…"; decir(); try { await hacer(); } catch (e) { decir(e.message || "No se pudo. Probá otra vez."); } ocupar(); $("hojas").hidden = false; b.replaceChildren(...antes); b.disabled = false; if (b.id === "imprimir" || b.id === "bajar") b.disabled = !plan; };
   const usar = (img, sumar) => { const p = separar(img); if (!p.length) throw new Error("No encontré ninguna figura en esa imagen."); figuras(p, sumar); letras(); listar(); };
 
   /** Solo un pedazo de la foto, en un cuadro blanco: así la IA copia esa figura en vez de inventarla cuando están encimadas. */
@@ -201,12 +201,18 @@ if (formulario) {
     if (bien.length < cuales.length) decir("Una figura no salió. Si la ocupás, en «Más» tocá «Sacar las figuras otra vez».");
   };
   let todas = []; // las fotos que llegaron juntas
-  const sacarTodas = con($("sacar"), async () => { $("resumen").textContent = "Sacando las figuras…"; if (todas.length < 2) return sacar(); for (const [i, f] of todas.entries()) { await poner(f, i > 0); await sacar(i > 0); } });
+  const sacarTodas = con($("sacar"), async () => { $("resumen").textContent = ""; $("hojas").hidden = true; ocupar([0, "Viendo qué figuras trae la foto…", "Tarda unos 20 segundos"], [5, "Sacando las figuras, una por una…", "Tarda unos 20 segundos"], [22, "Terminando…", "Trae varias figuras"]); if (todas.length < 2) return sacar(); for (const [i, f] of todas.entries()) { await poner(f, i > 0); await sacar(i > 0); } });
   $("sacar").addEventListener("click", sacarTodas); $("empezar").addEventListener("click", () => { $("empezar").hidden = true; recibir(todas); });
   $("foto-topper").addEventListener("click", async () => { const r = await recortar(foto); if (r?.img) { await recibir([r.img]); } });
   $("juntas")?.addEventListener("click", con($("juntas"), () => juntas()));
   $("blanca").addEventListener("click", con($("blanca"), async () => usar(foto)));
   const apuntar = () => { const n = $("personaje").value.trim(); $("google").href = `https://www.google.com/search?udm=2${n ? `&q=${encodeURIComponent(`${n} png`)}` : ""}`; };
+  // Google Lens necesita que la foto tenga dirección: se le da una que dura 15 minutos
+  $("lens").addEventListener("click", async () => {
+    const v = open("about:blank", "google"); decir();
+    try { const { url } = await pedir("enlace", { foto: await jpeg() }), a = `https://lens.google.com/uploadbyurl?url=${encodeURIComponent(url)}&hl=es`; if (v) { v.opener = null; v.location = a; } else location.href = a; } catch (e) { v?.close(); decir(e.message); }
+  });
+  $("personaje").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("google").click(); } });
   $("personaje").addEventListener("input", (e) => { e.stopPropagation(); apuntar(); });
   $("parecidas")?.addEventListener("click", con($("parecidas"), async () => {
     if (!foto) throw new Error("Primero poné la foto."); const d = await pedir("parecidas", { foto: await jpeg() });
@@ -226,7 +232,7 @@ if (formulario) {
     if (!archivo) return; decir();
     try { foto = await createImageBitmap(archivo); } catch { return decir("Esa imagen no se pudo abrir. Guardala como JPG o PNG."); }
     lee = null; if (!sumar) piezas = piezas.filter((p) => p.que !== "figura"); const c = $("original"), e = Math.min(1, 480 / Math.max(foto.width, foto.height)); c.width = foto.width * e; c.height = foto.height * e; c.getContext("2d").drawImage(foto, 0, 0, c.width, c.height);
-    $("foto-topper").hidden = false; listar();
+    $("lens").disabled = false; $("foto-topper").hidden = false; listar();
   };
   const recibir = async (f, espera) => { todas = f.slice(0, 4); await poner(todas[0]); $("empezar").hidden = !espera; if (espera) return; if (foto && formulario.hasAttribute("data-ia")) return blanca(foto) ? usar(foto) : sacarTodas(); };
   $("archivos").addEventListener("change", (e) => { recibir([...e.target.files]); e.target.value = ""; });

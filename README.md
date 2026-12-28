@@ -118,13 +118,14 @@ reciben las que más y menos gente vio.
 ### Chats de WhatsApp
 
 Solo los ve quien es dueño del panel. Se conectan en **Chats → Conexión** con una llave de [WAIA Connect](https://waiaconnect.com),
-que usa la función oficial de WhatsApp Business para tener la app y una conexión a la vez (*Coexistence*). **No hay ninguna
-función que mande mensajes.** Hasta ahora está probado solo con chats inventados, no con una línea real.
+que usa la función oficial de WhatsApp Business para tener la app y una conexión a la vez (*Coexistence*). Se contesta desde
+el mismo chat, con texto, fotos o PDF, hasta 24 horas después del último mensaje del cliente. **Solo sale lo que una persona escribe y manda**: ni los
+agentes ni la IA tienen cómo hacerlo. Si no sale, el chat lo dice y el cliente sigue como pendiente. El envío está probado con un WAIA de mentira.
 
 | Pantalla | Qué muestra |
 |---|---|
 | Chats | Quién espera respuesta, los pedidos que encontró el agente y los demás chats |
-| Un chat | Textos y fotos. De ahí se anota el pedido con los datos y las fotos ya puestos |
+| Un chat | Textos y fotos, que se ponen al día solos, y la caja para contestar. De ahí se anota el pedido con los datos y las fotos ya puestos |
 | Aprendido | Cómo trabajan (se confirma o se corrige), cuánto tardan en contestar, qué piden y las ideas |
 
 - **Primero aprende y después propone.** Lee todo el historial y anota cómo trabajan. El servidor rechaza cualquier pedido o idea

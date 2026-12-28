@@ -1,5 +1,5 @@
 // Documento: la foto a un lado y la hoja ya armada al otro. Se corrige ahí mismo o se le pide el cambio con palabras; lo que se imprime es lo que quedó.
-const f = document.getElementById("texto"), $ = (id) => document.getElementById(id), papel = $("papel"), campos = f.elements, { PAPEL, traer } = await import(f.dataset.hoja);
+const f = document.getElementById("texto"), $ = (id) => document.getElementById(id), papel = $("papel"), campos = f.elements, { PAPEL, ocupar, traer } = await import(f.dataset.hoja);
 const decir = (t) => { $("problema").textContent = t || ""; }, el = (e, clase = "") => Object.assign(document.createElement(e), { className: clase });
 const BASICO = JSON.parse(f.dataset.basico); let como = { ...BASICO };
 
@@ -44,10 +44,10 @@ const lleno = () => !!papel.textContent.trim();
 const medida = () => { const m = PAPEL[como.papel]; return como.acostada ? [m[1], m[0]] : m; };
 const vestir = (x) => { const [, h] = medida(); x.classList.toggle("con-bandas", como.bandas); x.classList.toggle("subrayado", como.subrayado); for (const [k, v] of [["alto", `${h - 2 * como.margen - .1}cm`], ["letra", `"${como.letra}", Arial, sans-serif`], ["tam", `${como.tamano}pt`], ["titulo", `${como.titulo}pt`], ["inter", como.interlineado], ["tinta", como.color]]) x.style.setProperty(`--d-${k}`, v); };
 const ajustar = () => {
-  const [w, h] = medida(); vestir(papel); papel.style.zoom = 1; Object.assign(papel.style, { width: `${w}cm`, minHeight: `${h}cm`, padding: `${como.margen}cm` });
+  if (!$("mesa-papel").clientWidth) return; const [w, h] = medida(); vestir(papel); papel.style.zoom = 1; Object.assign(papel.style, { width: `${w}cm`, minHeight: `${h}cm`, padding: `${como.margen}cm` });
   papel.style.zoom = Math.min(1, $("mesa-papel").clientWidth / papel.offsetWidth);
   const u = papel.lastElementChild, r = papel.getBoundingClientRect(), n = u ? Math.max(1, Math.ceil(((u.getBoundingClientRect().bottom - r.top) / r.width * w - como.margen) / (h - 2 * como.margen) - .02)) : 1;
-  $("cuantas").textContent = lleno() ? `${n} ${n === 1 ? "hoja" : "hojas"} ${{ a4: "A4" }[como.papel] || como.papel}` : ""; campos.letra.value = como.letra; campos.papel.value = como.papel; campos.tamano.value = como.tamano;
+  $("cuantas").textContent = lleno() ? `${n} ${n === 1 ? "hoja" : "hojas"} ${{ a4: "A4" }[como.papel] || como.papel}` : ""; campos.letra.value = como.letra; campos.papel.value = como.papel;
 };
 new ResizeObserver(ajustar).observe($("mesa-papel"));
 
@@ -57,9 +57,9 @@ const dicho = trae.get("dicho") || "", fotos = [], hechos = {}, antes = [];
 const clave = trae.getAll("foto").length ? `doc:${trae.getAll("foto").join()}` : ""; let modo = campos.modo.value, turno = 0;
 const guardar = () => { hechos[modo] = { ...hechos[modo], texto: escribir(), como }; if (clave) try { sessionStorage.setItem(clave, JSON.stringify({ modo, hechos })); } catch { /* sin espacio */ } };
 const poner = (texto, estilo, nuevo = true) => {
-  if (nuevo && lleno()) antes.push([escribir(), como]); como = { ...BASICO, ...estilo }; papel.replaceChildren(...dibujar(texto)); ajustar(); $("deshacer").hidden = !antes.length; guardar();
+  if (nuevo && lleno()) antes.push([escribir(), como]); como = { ...BASICO, ...estilo }; papel.replaceChildren(...dibujar(texto)); ajustar(); $("deshacer").hidden = !antes.length; if (f.dataset.estado !== "trabajando") estado(); guardar();
 };
-const ojo = () => { const o = hechos[modo]?.ojo || []; $("ojo").hidden = !lleno(); $("ojo").replaceChildren(...(o.length ? [Object.assign(el("b"), { textContent: "Confirmá con el cliente" }), ...o.map((t) => Object.assign(el("p"), { textContent: t }))] : [Object.assign(el("p"), { textContent: "Comparalo con la foto: nombres, números y fechas." })])); };
+const ojo = () => { const o = hechos[modo]?.ojo || []; const blanco = papel.textContent.includes("____"); $("ojo").hidden = !fotos.length && !blanco; $("ojo").replaceChildren(...(o.length ? [Object.assign(el("b"), { textContent: "Confirmá con el cliente" }), ...o.map((t) => Object.assign(el("p"), { textContent: t }))] : [Object.assign(el("p"), { textContent: fotos.length ? "Comparalo con la foto: nombres, números y fechas." : "Llená lo que quedó en blanco." })])); };
 
 const jpeg = async (archivo) => {
   const i = await createImageBitmap(archivo), e = Math.min(1, (fotos.length > 2 ? 1300 : 1600) / Math.max(i.width, i.height)), c = Object.assign(el("canvas"), { width: Math.round(i.width * e), height: Math.round(i.height * e) }), x = c.getContext("2d");
@@ -70,14 +70,15 @@ const pedir = async (que, mas) => {
   const d = new FormData(); d.set("csrf", campos.csrf.value); d.set("que", que); for (const [k, v] of mas) d.append(k, v);
   const r = await fetch("/panel/ia/hacer", { method: "POST", body: d }), j = await r.json().catch(() => ({ error: "No se pudo. Actualizá la página." })); if (!r.ok) throw new Error(j.error); return j;
 };
-const estado = (t) => { $("estado").textContent = t; f.classList.toggle("trabajando", !!t); };
+const estado = (...dice) => { f.dataset.estado = dice.length ? "trabajando" : lleno() ? "listo" : "vacio"; ocupar(...dice); if (dice.length) return; ajustar(); ojo();
+  const o = $("orden"); if (o) o.placeholder = lleno() ? "Ponelo en A4 y agregá la firma de Ana Ruiz, secretaria" : "Constancia de trabajo para Ana Ruiz, cajera en la tienda desde 2021"; };
 const leer = async () => {
   if (!fotos.length) return; const mio = ++turno, de = modo; decir();
   try {
-    let r; if (de === "orden") { estado("Armando el documento…"); r = await pedir("documento", [["dicho", dicho], ...(await Promise.all(fotos.map(jpeg))).map((b) => ["foto", b])]); }
-    else { r = { texto: "" }; for (const [i, a] of fotos.entries()) { estado(`Copiando${fotos.length > 1 ? ` ${i + 1} de ${fotos.length}` : ""}…`); r.texto += `${(await pedir("transcribir", [["foto", await jpeg(a)]])).texto}\n\n`; if (mio !== turno) return; } }
+    let r; if (de === "orden") { estado([0, "Leyendo la foto…", "Tarda unos 15 segundos"], [6, "Armando el documento…", "Ya casi"], [18, "Terminando…", "Está tardando un poco más de lo normal"]); r = await pedir("documento", [["dicho", dicho], ...(await Promise.all(fotos.map(jpeg))).map((b) => ["foto", b])]); }
+    else { r = { texto: "" }; for (const [i, a] of fotos.entries()) { estado([0, "Copiando el texto…", fotos.length > 1 ? `Hoja ${i + 1} de ${fotos.length}` : "Tarda unos 10 segundos"]); r.texto += `${(await pedir("transcribir", [["foto", await jpeg(a)]])).texto}\n\n`; if (mio !== turno) return; } }
     if (mio !== turno) return; hechos[de] = { ojo: r.ojo || [] }; if (r.copia) hechos.copia = { texto: r.copia, como: { ...BASICO, papel: como.papel, subrayado: false } }; poner(r.texto, r.estilo ? { ...r.estilo, papel: como.papel } : como); ojo();
-  } catch (e) { if (mio === turno) decir(e.message || "Esa foto no se pudo leer."); } finally { if (mio === turno) estado(""); }
+  } catch (e) { if (mio === turno) decir(e.message || "Esa foto no se pudo leer."); } finally { if (mio === turno) estado(); }
 };
 const ver = (archivos) => $("fotos").append(...archivos.map((a) => Object.assign(new Image(), { alt: "La foto que se está copiando", src: URL.createObjectURL(a) })));
 const agregar = (archivos) => {
@@ -85,19 +86,20 @@ const agregar = (archivos) => {
   const a = archivos.filter((x) => /^image\//.test(x.type)).slice(0, 6 - fotos.length); if (!a.length) return; fotos.push(...a); ver(a); for (const k in hechos) delete hechos[k]; leer();
 };
 const cambiar = async () => {
-  const orden = $("orden").value.trim(); if (!orden || f.classList.contains("trabajando")) return; decir(); const mio = ++turno; estado("Cambiando…");
-  try { const r = await pedir("cambiar", [["texto", escribir()], ["estilo", JSON.stringify(como)], ["orden", orden]]); if (mio === turno) { poner(r.texto, r.estilo); $("orden").value = ""; } } catch (e) { if (mio === turno) decir(e.message); } finally { if (mio === turno) estado(""); }
+  const orden = $("orden").value.trim(); if (!orden || f.dataset.estado === "trabajando") return; decir(); const mio = ++turno; estado([0, lleno() ? "Haciendo el cambio…" : "Escribiendo el documento…", "Tarda unos 10 segundos"]);
+  try { const r = await pedir("cambiar", [["texto", escribir()], ["estilo", JSON.stringify(como)], ["orden", orden]]); if (mio === turno) { poner(r.texto, r.estilo); $("orden").value = ""; } } catch (e) { if (mio === turno) decir(e.message); } finally { if (mio === turno) estado(); }
 };
 
 f.addEventListener("change", (e) => {
   const n = e.target.name;
   if (n === "modo") { guardar(); modo = campos.modo.value; antes.length = 0; if (hechos[modo]?.texto) { papel.replaceChildren(); poner(hechos[modo].texto, hechos[modo].como); ojo(); } else if (fotos.length) leer(); }
-  if (["letra", "papel", "tamano"].includes(n)) { const v = campos[n].value; if (n === "tamano") { const d = como.titulo - como.tamano; como = { ...como, tamano: Math.min(40, Math.max(8, +v || 12)) }; como.titulo = como.tamano + d; } else como = { ...como, [n]: v }; ajustar(); guardar(); }
+  if (n === "letra" || n === "papel") { como = { ...como, [n]: campos[n].value }; ajustar(); guardar(); }
 });
+for (const [id, d] of [["menos", -1], ["mas", 1]]) $(id).addEventListener("click", () => { const n = Math.min(40, Math.max(8, como.tamano + d)); como = { ...como, tamano: n, titulo: como.titulo + n - como.tamano }; ajustar(); guardar(); });
 let espera; papel.addEventListener("input", () => { clearTimeout(espera); espera = setTimeout(() => { ajustar(); guardar(); }, 600); });
 $("cambiar").addEventListener("click", cambiar); $("orden").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); cambiar(); } });
 $("deshacer").addEventListener("click", () => { const a = antes.pop(); if (a) poner(a[0], a[1], false); });
-$("archivos").addEventListener("change", (e) => { agregar([...e.target.files]); e.target.value = ""; });
+for (const x of f.querySelectorAll(".archivos")) x.addEventListener("change", (e) => { agregar([...e.target.files]); e.target.value = ""; });
 document.addEventListener("paste", (e) => { // en la hoja solo entra texto, sin el formato de otra página
   const a = [...(e.clipboardData?.files || [])]; if (a.length) { e.preventDefault(); return agregar(a); }
   if (papel.contains(e.target)) { e.preventDefault(); document.execCommand("insertText", false, e.clipboardData.getData("text/plain")); }
@@ -112,7 +114,7 @@ $("imprimir").addEventListener("click", () => {
   document.body.append(x); document.documentElement.classList.add("imprimiendo"); print(); document.documentElement.classList.remove("imprimiendo"); x.remove(); document.adoptedStyleSheets = [];
 });
 
-if (campos.texto.value.trim()) poner(campos.texto.value, BASICO, false); else ajustar();
+if (campos.texto.value.trim()) { poner(campos.texto.value, BASICO, false); ojo(); }
 const guardado = clave && JSON.parse(sessionStorage.getItem(clave) || "null"), llegan = await traer(trae);
 if (guardado?.hechos?.[guardado.modo]?.texto && llegan.length) { fotos.push(...llegan.slice(0, 6)); ver(fotos); Object.assign(hechos, guardado.hechos); modo = guardado.modo; for (const r of campos.modo) r.checked = r.value === modo; poner(hechos[modo].texto, hechos[modo].como, false); ojo(); }
 else if (llegan.length) agregar(llegan);

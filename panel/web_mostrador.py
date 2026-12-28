@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 
@@ -12,6 +13,7 @@ from .chats import Chats
 from .datos import Conflicto
 from .documentos import a_word
 from .ia import MAX_FOTO, MAX_FOTOS, IA
+from .paso import Paso
 from .pedidos import Pedidos
 from .vistas_mostrador import VistasMostrador
 from .web import Sitio, ir, pagina
@@ -22,7 +24,7 @@ AVISOS = DE_PEDIDOS | {"respuesta": ("bien", "Respuesta guardada."), "sin-respue
                        "google": ("bien", "Llave de Google guardada. Probala con una foto en Toppers."), "sin-google": ("bien", "Llave de Google quitada.")}
 
 
-def registrar(sitio: Sitio, pedidos: Pedidos, ia: IA, chats: Chats | None = None) -> None:
+def registrar(sitio: Sitio, pedidos: Pedidos, ia: IA, chats: Chats | None = None, paso: Paso | None = None) -> None:
     ruta, ver = sitio.ruta, VistasMostrador(pedidos, sitio.vista)
 
     def aviso_de(request: Request):
@@ -96,6 +98,10 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ia: IA, chats: Chats | None = None
                 r = {"imagen": await ia.separar(foto, str(form.get("cual", "")))}
             elif que == "parecidas":
                 r = await ia.parecidas(foto)
+            elif que == "enlace":  # para buscarla con Google Lens
+                if not paso or not paso.enlace.startswith("https://"):
+                    raise Conflicto("Eso solo funciona en el panel de verdad, no en una prueba.")
+                r = {"url": await asyncio.to_thread(paso.poner, ia._foto(foto), "jpg")}
             elif que == "pedido":
                 r = {"pedido": await ia.pedido(str(form.get("texto", "")))}
             elif que == "transcribir":

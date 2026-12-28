@@ -9,7 +9,7 @@ from .archivos import url
 from .html import Html, h
 from .marco import csrf, icono, oculto
 
-OPCIONES = (("hoja", "impresion", "Solo imprimir"), ("topper", "topper", "Topper"), ("texto", "documento", "Documento"))
+OPCIONES = (("hoja", "impresion", "Solo imprimir"), ("topper", "publicaciones", "Sacar imágenes de una foto"), ("texto", "documento", "Documento"))
 
 
 def panel(sesion, *arriba, dicho: str = "", lee: dict | None = None, leer: str = "", telefono: str = "", cliente: str = "",
@@ -20,7 +20,7 @@ def panel(sesion, *arriba, dicho: str = "", lee: dict | None = None, leer: str =
         h("div", h("label", "Nombre", h("input", id="t-nombre", maxlength=30, autocomplete="off")),
           h("label", "Años", h("input", id="t-edad", maxlength=6, autocomplete="off")), class_="dos", id="t-datos", hidden=True),
         h("div", (h("a", icono(i), n, href=f"/panel/{r}", data_ir=r, class_="boton") for r, i, n in OPCIONES), class_="opciones"),
-        h("div", h("button", "Usar las fotos escogidas", type="button", id="t-otras", hidden=True), h("button", "Cerrar", type="button", id="t-cerrar"), class_="al-abrir"),
+        h("div", h("button", "Poner lo nuevo", type="button", id="t-otras", hidden=True), h("button", "Cerrar", type="button", id="t-cerrar"), class_="al-abrir"),
         h("div", h("p"), h("div", h("a", "Preguntarle", href="#", target="_blank", rel="noopener noreferrer", class_="boton wa"), class_="botones"),
           class_="pregunta", id="t-falta", hidden=True),
         h("form", csrf(sesion), oculto(llave=secrets.token_urlsafe(16), tipo="", telefono=telefono, **({"chat": chat, "cliente": cliente} if chat else {})),

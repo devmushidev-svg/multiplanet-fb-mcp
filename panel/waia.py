@@ -1,7 +1,7 @@
 """La conexión oficial de WhatsApp Business, a través de WAIA Connect (una empresa autorizada por Meta).
 
-El celular sigue funcionando igual: WAIA manda una copia de cada mensaje a /whatsapp/aviso y aquí solo se leen.
-No hay ninguna función para mandar mensajes, a propósito.
+El celular sigue funcionando igual: WAIA manda una copia de cada mensaje a /whatsapp/aviso.
+Se puede contestar, pero solo cuando una persona toca «Enviar» en el panel: ni los agentes ni la IA tienen cómo mandar nada.
 """
 
 from __future__ import annotations
@@ -13,12 +13,24 @@ import re
 import httpx
 
 BASE = "https://api.waiaconnect.com/v1"
-EVENTOS = ["message.received", "message.echo", "message.edited", "message.revoked",
+EVENTOS = ["message.received", "message.echo", "message.edited", "message.revoked", "message.status",
            "history.batch", "history.synced", "history.completed", "history.dropped",
            "connection.created", "connection.status_changed", "connection.disconnected",
            "account.trial_warning", "account.trial_expired"]
 MAX_ARCHIVO = 12 * 1024 * 1024
 VENTANA = 300  # segundos: un aviso firmado más viejo que esto no se acepta
+
+
+# por qué no salió, con palabras de aquí. La clave es el código de WAIA o el de Meta.
+MOTIVOS = {"WINDOW_24H_EXPIRED": "Pasaron más de 24 horas desde que escribió. Contestale desde WhatsApp.", "TRIAL_EXPIRED": "Se venció la prueba de WAIA. Contestale desde WhatsApp.",
+           "TRIAL_DAILY_LIMIT": "Se llegó al límite de hoy de la prueba de WAIA.", "QUOTA_EXCEEDED": "Se llegó al límite del plan de WAIA.", "RATE_LIMITED": "Van muchos mensajes seguidos. Esperá un minuto.",
+           "CONNECTION_NOT_READY": "Esa línea está desconectada en WAIA.", "INVALID_RECIPIENT": "Ese número no sirve para mandarle mensajes.", "MEDIA_DOWNLOAD_FAILED": "WhatsApp no pudo bajar el archivo.",
+           "MEDIA_FILE_REJECTED": "WhatsApp no aceptó ese archivo.", "131047": "Pasaron más de 24 horas desde que escribió. Contestale desde WhatsApp.", "131026": "Ese número no puede recibir mensajes.",
+           "131042": "Meta no lo dejó salir por el pago de la cuenta de WhatsApp.", "141006": "Meta no lo dejó salir por el pago de la cuenta de WhatsApp."}
+
+
+def motivo(*codigos) -> str:
+    return next((MOTIVOS[str(c)] for c in codigos if str(c) in MOTIVOS), "WhatsApp no lo aceptó" + (f" ({codigos[0]})." if codigos and codigos[0] else "."))
 
 
 class Falla(Exception):
@@ -103,6 +115,35 @@ class Waia:
 
     async def probar_aviso(self, id: str) -> bool:
         return (await self._pedir("POST", f"/webhooks/{id}/test")).get("ok") is True
+
+    async def escuchar(self, id: str) -> None:
+        """Pide todos los tipos de aviso que hoy se usan: una conexión vieja puede no tener los nuevos."""
+        await self._pedir("PATCH", f"/webhooks/{id}", json={"active": True, "events": EVENTOS})
+
+    async def enviar(self, linea: str, contacto: str, cuerpo: dict, clave: str) -> dict:
+        """Manda un mensaje y espera unos segundos a ver si salió: {id, wamid, salio}. Repetirlo con la misma `clave` no lo manda dos veces.
+        Una Falla con código 0 quiere decir que no se sabe si salió."""
+        a = {"to": contacto} if re.fullmatch(r"\d{8,15}", contacto) else {"recipient": contacto}
+        for vez in (1, 2):
+            try:
+                async with self._cliente(30) as c:
+                    r = await c.post(BASE + "/messages", json={"connectionId": linea, **a, **cuerpo}, headers={"Idempotency-Key": clave, "Prefer": "wait=12"})
+                d = r.json()
+                if r.status_code < 500 or vez == 2:
+                    break
+            except (httpx.HTTPError, ValueError):
+                if vez == 2:
+                    raise Falla("WAIA no contestó, así que no sé si salió. Tocá «Enviar» otra vez: si ya había salido, no se repite.") from None
+        d = d if isinstance(d, dict) else {}
+        if r.status_code >= 500:
+            raise Falla("WAIA está fallando y no sé si salió. Tocá «Enviar» otra vez: si ya había salido, no se repite.")
+        if r.status_code >= 400:
+            e = d.get("error") if isinstance(d.get("error"), dict) else {}
+            detalles = e.get("details") if isinstance(e.get("details"), dict) else {}
+            raise Falla("La llave de WAIA ya no sirve." if r.status_code == 401 else motivo(e.get("code") or r.status_code, detalles.get("metaCode")), r.status_code)
+        if d.get("status") in ("held", "failed"):
+            raise Falla(motivo(d.get("lastErrorCode") or d.get("reason")), 422)
+        return {"id": str(d.get("id") or ""), "wamid": str(d.get("wamid") or ""), "salio": d.get("status") == "sent"}
 
     async def historial(self, linea: str) -> dict:
         """El primer lote que no se pudo entregar por aviso, si queda alguno."""

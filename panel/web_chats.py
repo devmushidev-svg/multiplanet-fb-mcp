@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import tempfile
 from pathlib import Path
 
@@ -16,8 +17,10 @@ from .datos import Conflicto, NoExiste
 from .escucha import Escucha
 from .ia import IA
 from .vistas_chats import VistasChats
+from .waia import Falla
 from .web import AL_LADO, Sitio, ir, pagina
 
+MAX_ADJUNTO = 12 * 1024 * 1024
 AVISOS = {
     "ya": ("bien", "Listo: ya no espera respuesta."), "descartado": ("bien", "Listo: no era un pedido."),
     "guardada": ("bien", "Idea guardada."), "descartada": ("bien", "Quitada. El agente no la vuelve a proponer."),
@@ -67,6 +70,28 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
         except Conflicto as e:
             return JSONResponse({"error": str(e)}, 409)
         return JSONResponse({"pedido": r})
+
+    @ruta("/panel/chats/{id:int}/contestar", ["POST"], maximo=MAX_ADJUNTO + 100_000)
+    async def chat_contestar(request: Request, sesion, form):
+        """Lo que una persona escribió en la caja del chat. Si falla, el texto se queda en la caja: `repetir` dice si vale la misma clave."""
+        archivo = form.get("archivo")
+        datos, nombre = (await archivo.read(), archivo.filename or "") if getattr(archivo, "filename", None) else (b"", "")
+        try:
+            await escucha.contestar(request.path_params["id"], str(form.get("texto", "")).replace("\r\n", "\n"), str(form.get("llave", "")), datos, nombre)
+        except (Conflicto, Falla) as e:
+            return JSONResponse({"error": str(e), "repetir": isinstance(e, Falla) and not e.codigo}, 409)
+        return JSONResponse({"ok": True})
+
+    @ruta("/panel/chats/{id:int}/nuevos", ["GET"])
+    async def chat_nuevos(request, sesion):
+        """La conversación como está ahora, si cambió desde la que ya tiene la página."""
+        c = chats.chat(request.path_params["id"])
+        html = str(ver.burbujas(c))
+        huella = hashlib.sha256(html.encode()).hexdigest()[:16]
+        if request.query_params.get("h") == huella:
+            return JSONResponse({"huella": huella})
+        t = chats.trabajo(c)
+        return JSONResponse({"huella": huella, "html": html, "dicho": t["dicho"], "fotos": [f"/panel/chats/foto/{s}" for s in t["fotos"]], "del_cliente": sum(not m["mio"] for m in c["mensajes"])})
 
     @ruta("/panel/chats/documento/{id:int}", ["GET"])
     async def chat_documento(request, sesion):

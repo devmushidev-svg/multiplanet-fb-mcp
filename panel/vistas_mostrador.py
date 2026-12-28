@@ -20,6 +20,11 @@ COLUMNAS = (("falta", "Falta un dato"), ("nuevo", "Por hacer"), ("haciendo", "Ha
 PAPELES = (("carta", "Carta"), ("a4", "A4"), ("oficio", "Oficio"), ("legal", "Legal"), ("tabloide", "Tabloide"))
 
 
+def _ocupado() -> Html:
+    """El aviso de que se está trabajando: grande y en medio, para que nadie crea que no pasa nada."""
+    return h("div", h("span", class_="gira"), h("b"), h("small"), id="ocupado", class_="ocupado", role="status", hidden=True)
+
+
 class VistasMostrador:
     def __init__(self, pedidos: Pedidos, marco: Marco):
         self.p, self.m, self.ver = pedidos, marco, VistasPedidos(pedidos, marco)
@@ -100,10 +105,9 @@ class VistasMostrador:
                 h("div",
                   h("div", h("div", id="fotos", class_="minis"), h("label", icono("mas"), h("span", "Agregar fotos"), h("input", type="file", id="archivos", accept="image/*", multiple=True), class_="soltar chica"),
                     class_="las-fotos"),
-                  h("p", "Tocá una foto para recortarla o quitarla.", id="tocar", class_="tenue", hidden=True),
                   h("fieldset", h("legend", "Tamaño"), elegir("modo", (("varias", "Por hoja"), ("medida", "En cm"), ("poster", "Póster")), "varias"),
                     h("div", numero("por", "Fotos en cada hoja", min=1, max=100), class_="m-varias"),
-                    h("div", numero("alto", "Alto", min=0.5, step="0.1"), numero("ancho", "Ancho", min=0.5, step="0.1"), h("small", "Poné uno y el otro sale solo."), class_="m-medida dos"),
+                    h("div", numero("alto", "Alto", min=0.5, step="0.1"), numero("ancho", "Ancho", min=0.5, step="0.1"), h("small", "Vale para todas. El otro lado sale solo."), class_="m-medida dos"),
                     h("div", numero("cols", "Hojas de ancho", min=1, max=8, value=2), numero("filas", "Hojas de alto", min=1, max=8, value=2), class_="m-poster dos")),
                   numero("cuantas", "Copias de cada foto", min=1, max=500, placeholder="1"),
                   h("details", h("summary", "Más"),
@@ -115,9 +119,16 @@ class VistasMostrador:
                   class_="controles"),
                 h("div",
                   h("div", elegir("papel", PAPELES, "carta"), h("button", icono("impresion"), "Imprimir", type="button", id="imprimir", class_="principal", disabled=True), class_="mando"),
-                  h("p", id="problema", class_="malo", role="alert"), h("div", id="hojas", class_="hojas"),
+                  h("p", id="problema", class_="malo", role="alert"), h("p", "Tocá una foto de la hoja para recortarla o cambiarle el tamaño.", id="tocar", class_="tenue", hidden=True), h("div", id="hojas", class_="hojas"),
                   h("p", h("b", id="resumen", role="status"), " ", h("button", "Guardar en PDF", type="button", id="bajar", class_="enlace", disabled=True), class_="bajo-hoja"),
                   class_="vista-hoja"),
+                h("div", h("button", icono("recortar"), "Recortar", type="button", id="f-recortar", class_="principal"),
+                  h("div", h("label", "Alto (cm)", h("input", type="number", id="f-alto", min=0.5, step="0.1", inputmode="decimal")),
+                    h("label", "Ancho (cm)", h("input", type="number", id="f-ancho", min=0.5, step="0.1", inputmode="decimal")), class_="dos"),
+                  h("button", "Todas a este tamaño", type="button", id="f-todas"),
+                  h("label", "Copias de esta", h("input", type="number", id="f-copias", min=1, max=500, inputmode="numeric", placeholder="1")),
+                  h("div", h("button", "Quitar", type="button", id="f-quitar", class_="enlace"), h("button", "Listo", type="button", id="f-listo"), class_="pie-menu"),
+                  id="menu-foto", role="dialog", aria_label="Esta foto", hidden=True),
                 class_="armar", id="armar"),
             sesion=sesion, clase="de-hoja", guiones=("hoja.js",), al_lado=al_lado)
 
@@ -126,14 +137,20 @@ class VistasMostrador:
     def topper(self, sesion, con_ia: bool, quedan: int, con_google: bool = False, al_lado: bool = False) -> Html:
         """Rehace el topper de una foto: cada figura suelta, con el nombre y los años nuevos. La IA solo saca las figuras; las letras las pone el panel."""
         return self.m.pagina(
-            "topper", "Topper", h("noscript", h("p", "Esta pantalla necesita JavaScript.")), h(
+            "topper", "Sacar imágenes de una foto", h("noscript", h("p", "Esta pantalla necesita JavaScript.")), h(
                 "form", csrf(sesion),
                 h("div",
                   h("div", h("button", h("canvas", id="original", width=1, height=1), type="button", id="foto-topper", class_="mini", aria_label="Recortar la foto", hidden=True),
                     h("label", icono("mas"), h("span", "Poner foto"), h("input", type="file", id="archivos", accept="image/*", multiple=True), class_="soltar chica"), class_="las-fotos"),
-                  h("div", h("label", "Nombre", h("input", name="nombre", maxlength=30, autocomplete="off")), h("label", "Años", h("input", name="edad", maxlength=6, autocomplete="off")), class_="dos"),
-                  h("label", "Ancho de todo el topper (cm)", h("input", type="number", name="ancho", value=14, min=4, max=40, step="0.5"),
-                    h("small", "Pastel de 15 a 18 cm: 12 a 14. De 20 a 22: 15 a 17.")),
+                  h("fieldset", h("legend", "Buscar la imagen en internet"),
+                    h("button", icono("buscar"), "Buscar con esta foto", type="button", id="lens", disabled=True),
+                    h("div", h("input", id="personaje", maxlength=80, autocomplete="off", placeholder="Nombre del personaje", aria_label="Nombre del personaje"),
+                      h("a", "Buscar", href="https://www.google.com/search?udm=2", target="google", id="google", class_="boton"), class_="pedir"),
+                    con_google and h("button", "Ver parecidas aquí", type="button", id="parecidas"),
+                    h("small", "En Google, copiá la que te guste y pegala aquí con Ctrl + V."), h("div", id="halladas", class_="muestras")),
+                  h("fieldset", h("legend", "Si es topper"),
+                    h("div", h("label", "Nombre", h("input", name="nombre", maxlength=30, autocomplete="off")), h("label", "Años", h("input", name="edad", maxlength=6, autocomplete="off")), class_="dos"),
+                    h("label", "Ancho de todo (cm)", h("input", type="number", name="ancho", value=14, min=4, max=40, step="0.5"), h("small", "Pastel de 15 a 18 cm: 12 a 14. De 20 a 22: 15 a 17."))),
                   h("ul", id="piezas", class_="fotos-hoja"),
                   h("details", h("summary", "Letra y colores"),
                     h("div", (h("label", h("input", type="radio", name="letra", value=v, checked=v == "pacifico"), h("span", "Valentina", class_=f"l-{v}")) for v in LETRAS), class_="elegibles"),
@@ -143,20 +160,16 @@ class VistasMostrador:
                     h("div", h("button", "Sacar las figuras otra vez", type="button", id="sacar", disabled=not con_ia), con_ia and h("button", "Todas pegadas, como en la foto", type="button", id="juntas"),
                       h("button", "La foto ya tiene fondo blanco", type="button", id="blanca"), class_="botones"),
                     h("p", f"Quedan {quedan} imágenes gratis hoy." if con_ia else "La IA todavía no está conectada: usá una imagen de fondo blanco.", class_="tenue", id="quedan"),
-                    h("div", h("label", "Buscar la imagen oficial", h("input", id="personaje", maxlength=80, autocomplete="off", placeholder="Nombre del personaje")),
-                      h("div", h("a", icono("buscar"), "Google Imágenes", href="https://www.google.com/search?udm=2", target="_blank", rel="noopener noreferrer", id="google", class_="boton"),
-                        con_google and h("button", "Buscar por la foto", type="button", id="parecidas"), class_="botones"),
-                      h("small", "Copiá la que te guste y pegala aquí con Ctrl + V."), h("div", id="halladas", class_="muestras")),
                     con_ia and h("div", h("label", "Pedir un dibujo nuevo", h("input", name="crear", maxlength=300, autocomplete="off", placeholder="Un astronauta bebé con un cohete")),
                                  h("button", "Dibujar", type="button", id="dibujar")),
-                    h("div", h("label", "Cuántos toppers", h("input", type="number", name="copias", value=1, min=1, max=50)),
+                    h("div", h("label", "Cuántos juegos", h("input", type="number", name="copias", value=1, min=1, max=50)),
                       h("label", "Orilla blanca (cm)", h("input", type="number", name="orilla", value="0.25", min=0, max=1, step="0.05")), class_="dos"),
                     h("label", h("input", type="checkbox", name="clara"), "La figura es blanca o muy clara", class_="opcion"), class_="mas"),
                   class_="controles"),
                 h("div",
                   h("div", h("div", (h("label", h("input", type="radio", name="papel", value=v, checked=v == "carta"), h("span", n)) for v, n in PAPELES), class_="junto"),
                     h("button", icono("impresion"), "Imprimir", type="button", id="imprimir", class_="principal", disabled=True), class_="mando"),
-                  h("p", id="problema", class_="malo", role="alert"), h("button", "Sacar las figuras de la foto", type="button", id="empezar", class_="principal", hidden=True), h("div", id="hojas", class_="hojas"),
+                  h("p", id="problema", class_="malo", role="alert"), h("button", "Sacar las figuras de la foto", type="button", id="empezar", class_="principal", hidden=True), _ocupado(), h("div", id="hojas", class_="hojas"),
                   h("p", h("b", id="resumen", role="status"), " ", h("button", "Guardar en PDF", type="button", id="bajar", class_="enlace", disabled=True), class_="bajo-hoja"),
                   class_="vista-hoja"),
                 class_="armar", id="topper", data_hoja=url("hoja.js"), data_letras=" ".join(url(f"{n}.woff2") for n in LETRAS), data_ia=con_ia or None),
@@ -168,22 +181,26 @@ class VistasMostrador:
             return h("select", (h("option", n, value=v, selected=v == elegida) for v, n in opciones), name=nombre, aria_label=etiqueta)
         return self.m.pagina(
             "texto", "Documento", h("noscript", h("p", "Esta pantalla necesita JavaScript.")), h(
-                "form", csrf(sesion), h("textarea", previo, name="texto", hidden=True, aria_label="Texto"), oculto(estilo=""),
+                "form", csrf(sesion), h("textarea", previo, name="texto", hidden=True, aria_label="Texto"), oculto(estilo="", tamano="12"),
+                h("div", h("div", id="fotos", class_="fotos-texto"),
+                  h("label", icono("mas"), h("span", "Agregar otra hoja"), h("input", type="file", accept="image/*", multiple=True, class_="archivos"), class_="soltar chica"), class_="controles"),
                 h("div",
-                  h("div", (h("label", h("input", type="radio", name="modo", value=v, checked=v == "orden"), h("span", n)) for v, n in (("orden", "Ordenado"), ("copia", "Tal cual"))), class_="junto parejo"),
-                  h("div", id="ojo", class_="pregunta", hidden=True), h("div", id="fotos", class_="fotos-texto"),
-                  h("label", icono("mas"), h("span", "Agregar fotos"), h("input", type="file", id="archivos", accept="image/*", multiple=True), class_="soltar chica"), class_="controles"),
-                h("div",
-                  h("div", h("div", escoger("letra", "Letra", ((x, x) for x in LETRAS_DOC), "Arial"), h("input", type="number", name="tamano", value=12, min=8, max=40, aria_label="Tamaño de la letra"),
-                             escoger("papel", "Papel", PAPELES[:4], "carta"), class_="vestido"),
-                    h("div", h("button", "Bajar Word"), h("button", icono("impresion"), "Imprimir", type="button", id="imprimir", class_="principal"), class_="botones"), class_="mando"),
-                  con_ia and h("div", h("input", id="orden", maxlength=1000, autocomplete="off", aria_label="Pedile un cambio", placeholder="Pedile un cambio: letra más grande, hacelo en A4, quitá una firma…"),
-                               h("button", "Cambiar", type="button", id="cambiar"), class_="pedir"),
+                  h("label", icono("documento"), h("b", "Poné la foto de la hoja"), h("small", "Tocá aquí, arrastrala o pegala con Ctrl + V. El documento se arma solo."),
+                    h("input", type="file", accept="image/*", multiple=True, class_="archivos"), class_="soltar grande si-vacio"),
+                  _ocupado(),
+                  h("div", h("div", (h("label", h("input", type="radio", name="modo", value=v, checked=v == "orden"), h("span", n)) for v, n in (("orden", "Documento ordenado"), ("copia", "Solo copiar el texto"))), class_="junto"),
+                    h("div", h("button", "Bajar Word"), h("button", icono("impresion"), "Imprimir", type="button", id="imprimir", class_="principal"), class_="botones"), class_="mando si-listo"),
                   h("p", id="problema", class_="malo", role="alert"),
-                  h("p", h("b", id="cuantas"), " ", h("span", id="estado", role="status"), " ", h("button", "Deshacer", type="button", id="deshacer", class_="enlace", hidden=True), class_="bajo-hoja"),
-                  h("div", h("div", id="papel", class_="papel", contenteditable="true", role="textbox", aria_multiline="true", aria_label="Hoja para corregir", spellcheck="true", lang="es"), id="mesa-papel"),
+                  h("div", id="ojo", class_="pregunta si-listo"),
+                  h("div", h("button", "A−", type="button", id="menos", aria_label="Letra más pequeña"), h("button", "A+", type="button", id="mas", aria_label="Letra más grande"),
+                    escoger("letra", "Letra", ((x, x) for x in LETRAS_DOC), "Arial"), escoger("papel", "Papel", PAPELES[:4], "carta"),
+                    h("button", "Deshacer", type="button", id="deshacer", class_="enlace", hidden=True), h("small", id="cuantas"), class_="vestido si-listo"),
+                  h("div", h("div", id="papel", class_="papel", contenteditable="true", role="textbox", aria_multiline="true", aria_label="Hoja para corregir", spellcheck="true", lang="es"), id="mesa-papel", class_="si-listo"),
+                  con_ia and h("div", h("label", h("span", "¿Qué le cambio?", class_="si-listo"), h("span", "O escribí qué documento necesitás", class_="si-vacio"),
+                                        h("input", id="orden", maxlength=1000, autocomplete="off", placeholder="Ponelo en A4 y agregá la firma de Ana Ruiz, secretaria")),
+                               h("button", "Hacerlo", type="button", id="cambiar"), class_="pedir"),
                   class_="vista-hoja"),
-                class_="armar", id="texto", method="post", action="/panel/texto" + ("?al-lado=1" if al_lado else ""), data_ia=con_ia or None, data_hoja=url("hoja.js"), data_basico=json.dumps(BASICO)),
+                class_="armar", id="texto", method="post", action="/panel/texto" + ("?al-lado=1" if al_lado else ""), data_estado="vacio", data_ia=con_ia or None, data_hoja=url("hoja.js"), data_basico=json.dumps(BASICO)),
             sesion=sesion, aviso=aviso, clase="de-hoja", guiones=("texto.js",), al_lado=al_lado)
 
     def ia(self, sesion, con_ia: bool, quedan: int, con_google: bool = False, aviso=None) -> Html:
@@ -207,7 +224,8 @@ class VistasMostrador:
                 h("button", "Guardar llave"), method="post", action="/panel/ia", class_="ficha", data_una_vez=True)),
             h("section", h("h2", "Qué se manda"), h("p", "La foto que alguien elija para sacar figuras o transcribir, y la conversación reciente de cada chat que abrás, para saber qué pidió. No van su "
                                                         "nombre de contacto ni su teléfono. Cloudflare dice que no lo guarda ni entrena con eso. "
-                                                        "No uses fotos donde salgan niños.")),
+                                                        "No uses fotos donde salgan niños."),
+              h("p", "«Buscar con esta foto» le da la foto a Google por una dirección que dura 15 minutos.")),
             sesion=sesion, aviso=aviso, clase="angosta", volver="/panel/ajustes")
 
     # -- respuestas listas -----------------------------------------------------------------

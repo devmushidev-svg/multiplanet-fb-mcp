@@ -2,7 +2,7 @@
 const t = document.getElementById("trabajo");
 if (t) {
   const $ = (id) => document.getElementById(id), { dejar, entender } = await import(t.dataset.hoja);
-  const casillas = [...document.querySelectorAll(".escoge")], puestas = () => [...new Set(casillas.filter((x) => x.checked).map((x) => x.value))];
+  const casillas = () => [...document.querySelectorAll(".escoge")], puestas = () => [...new Set(casillas().filter((x) => x.checked).map((x) => x.value))];
   const mias = [], dice = $("dice"); // en el mostrador: las fotos de esta compu y lo que dice el cliente
   let lee = t.dataset.lee ? JSON.parse(t.dataset.lee) : null, dicho = t.dataset.dicho || "", pedido = {};
 
@@ -31,7 +31,7 @@ if (t) {
 
   // cada opción se abre aquí mismo, al lado, con las fotos escogidas y lo que pidió ya puestos
   const marco = $("t-marco"); let abierta = "", con = "";
-  const escogidas = () => puestas().join() + mias.length;
+  const escogidas = () => [puestas().join(), mias.length, lee?.medidas, lee?.cuantas, lee?.por_pagina, lee?.papel, lee?.datos?.nombre, lee?.datos?.edad].join("|");
   const cerrar = () => { t.classList.remove("abierto"); marco.replaceChildren(); abierta = ""; mostrar(); };
   const meter = (ruta, cual) => { // un marco nuevo cada vez: así «atrás» en el navegador sigue sacando del chat y no de la herramienta
     const f = Object.assign(document.createElement("iframe"), { src: ruta, title: "Herramienta" }); marco.replaceChildren(f); abierta = cual; con = escogidas(); t.classList.add("abierto"); t.dataset.abierta = cual; mostrar();
@@ -62,7 +62,7 @@ if (t) {
 
   const leer = async () => {
     if (!t.dataset.leer || (dice && dicho.trim().length < 6)) return mostrar();
-    t.dataset.leyendo = "1"; $("pidio").className = "tenue"; $("pidio").textContent = "Leyendo lo que pidió…"; const de = dicho;
+    t.dataset.leyendo = "1"; $("pidio").className = "tenue leyendo"; $("pidio").textContent = "Leyendo lo que pidió…"; const de = dicho;
     try {
       const f = new FormData(); f.set("csrf", t.dataset.csrf); f.set("que", "pedido"); f.set("texto", dicho);
       const x = await fetch(t.dataset.leer, { method: "POST", body: dice ? f : new URLSearchParams({ csrf: t.dataset.csrf }) }), d = await x.json(); if (x.ok && de === dicho) lee = d.pedido;
@@ -78,12 +78,12 @@ if (t) {
 
   // la misma foto sale en la conversación y al lado: se marcan juntas
   const album = () => { for (const b of document.querySelectorAll(".todas")) { const x = [...b.closest("li").querySelectorAll(".escoge")]; b.textContent = x.every((y) => y.checked) ? "Quitar todas" : `Escoger las ${x.length}`; } };
-  document.addEventListener("change", (e) => { if (!e.target.matches(".escoge")) return; for (const x of casillas) if (x.value === e.target.value) x.checked = e.target.checked; album(); mostrar(); });
+  document.addEventListener("change", (e) => { if (!e.target.matches(".escoge")) return; for (const x of casillas()) if (x.value === e.target.value) x.checked = e.target.checked; album(); mostrar(); });
   document.addEventListener("click", (e) => {
     const b = e.target.closest(".todas"); if (!b) return; const v = [...b.closest("li").querySelectorAll(".escoge")].map((x) => x.value), si = !v.every((y) => puestas().includes(y));
-    for (const x of casillas) if (v.includes(x.value)) x.checked = si; album(); mostrar();
+    for (const x of casillas()) if (v.includes(x.value)) x.checked = si; album(); mostrar();
   });
-  for (const f of t.querySelectorAll(".escoge:checked")) for (const x of casillas) if (x.value === f.value) x.checked = true;
+  for (const f of t.querySelectorAll(".escoge:checked")) for (const x of casillas()) if (x.value === f.value) x.checked = true;
   album();
 
   if (dice) {
@@ -96,6 +96,12 @@ if (t) {
     document.addEventListener("paste", (e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); recibir(f); } });
     addEventListener("dragover", (e) => e.preventDefault()); addEventListener("drop", (e) => { e.preventDefault(); recibir([...(e.dataTransfer?.files || [])]); });
   }
+  // llegó o salió algo: se conservan las fotos escogidas, se suman las nuevas y se vuelve a leer lo que pidió
+  let antes = puestas(), vistas = new Set(casillas().map((x) => x.value)), suyos = null; document.addEventListener("change", () => { antes = puestas(); });
+  document.addEventListener("chat:nuevo", ({ detail: d }) => {
+    for (const x of casillas()) x.checked = antes.includes(x.value) || (d.fotos.includes(x.value) && !vistas.has(x.value)); for (const x of casillas()) vistas.add(x.value); antes = puestas(); album();
+    const mas = suyos !== null && d.del_cliente > suyos; suyos = d.del_cliente; if (mas) { dicho = d.dicho; t.dataset.leer ||= t.dataset.leerSiempre || ""; leer(); } else mostrar();
+  });
   if (lee || dice) mostrar(); else await leer();
   // en la compu, lo que pidió ya sale abierto al lado del chat
   if (!dice && t.dataset.leer && !abierta && CUAL[pedido.accion] && puestas().length && matchMedia("(min-width: 900px)").matches) abrir(CUAL[pedido.accion], true);

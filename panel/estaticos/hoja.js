@@ -88,7 +88,7 @@ export function acomodar(fotos, o) {
     if (d.alto) return [d.alto * r, d.alto]; if (d.ancho) return [d.ancho, d.ancho / r]; if (d.lado) return r >= 1 ? [d.lado, d.lado / r] : [d.lado * r, d.lado]; if (o.llenar) return [d.w, d.h];
     const a = cabe(r, d.w, d.h), b = cabe(r, d.h, d.w); return b[0] * b[1] > a[0] * a[1] + 0.01 ? b : a;
   };
-  const piezas = fotos.flatMap((f, i) => o.medidas.flatMap((d) => { const [w, h] = tamano(d, f.r); return Array(f.copias).fill({ f: i, w, h }); }));
+  const piezas = fotos.flatMap((f, i) => (f.medida ? [f.medida] : o.medidas).flatMap((d) => { const [w, h] = tamano(d, f.r); return Array(f.copias).fill({ f: i, w, h }); }));
   if (!piezas.length) throw new Error("Poné el alto o el ancho en centímetros.");
   let mejor;
   for (const [w, h] of lados) for (const acostar of [false, true]) {
@@ -132,6 +132,13 @@ export function pdf(paginas) {
   const xref = largo;
   pon(`xref\n0 ${lugar.length}\n0000000000 65535 f \n${lugar.slice(1).map((x) => `${String(x).padStart(10, "0")} 00000 n \n`).join("")}trailer<</Size ${lugar.length}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`);
   return new Blob(partes, { type: "application/pdf" });
+}
+
+let pasos = [];
+/** El aviso grande de que se está trabajando. `dice`: los mensajes que van saliendo, [segundos, texto]. Sin nada, se quita. */
+export function ocupar(...dice) {
+  const c = document.getElementById("ocupado"); for (const p of pasos) clearTimeout(p); pasos = []; if (!c) return; c.hidden = !dice.length;
+  pasos = dice.map(([s, t, mas = ""]) => setTimeout(() => { c.querySelector("b").textContent = t; c.querySelector("small").textContent = mas; }, s * 1000)); if (dice.length) { [, c.querySelector("b").textContent, c.querySelector("small").textContent = ""] = dice[0]; c.scrollIntoView?.({ block: "nearest" }); }
 }
 
 /** Lleva fotos de esta compu de una pantalla a otra sin subirlas: quedan en el navegador hasta que la otra las toma. */
@@ -201,7 +208,7 @@ export async function imprimir(hojas) {
 
 const formulario = globalThis.document?.getElementById("armar");
 if (formulario) {
-  const $ = (id) => document.getElementById(id), crear = (e, mas = {}) => Object.assign(document.createElement(e), mas), campos = formulario.elements, fotos = []; // { img, original, copias }
+  const $ = (id) => document.getElementById(id), crear = (e, mas = {}) => Object.assign(document.createElement(e), mas), campos = formulario.elements, fotos = []; // { img, original, copias, medida }: `medida` solo si esa foto lleva un tamaño distinto
   let plan = null, turno = 0, manda = ""; // `manda`: qué medida escribió la persona, para no pisarla al calcular la otra
   const num = (n, a, b, si) => { const v = parseFloat(String(campos[n].value).replace(",", ".")); return Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : si; };
   const poner = (n, v) => { const x = [...campos[n]].find((y) => y.value === String(v)); if (x) x.checked = true; return !!x; };
@@ -213,7 +220,8 @@ if (formulario) {
       llenar: campos.llenar.checked, guias: campos.guias.checked, gris: campos.gris.checked, orilla: num("orilla", 0, 3, .5), espacio: num("espacio", 0, 3, .3) };
   };
 
-  const pintar = (lienzo, hoja, o, dpi) => {
+  let tocada = null; // la foto que se está cambiando
+  const pintar = (lienzo, hoja, o, dpi, enPantalla) => {
     const k = dpi / 2.54, x = lienzo.getContext("2d");
     lienzo.width = Math.round(plan.w * k); lienzo.height = Math.round(plan.h * k);
     x.fillStyle = "#fff"; x.fillRect(0, 0, lienzo.width, lienzo.height); x.imageSmoothingQuality = "high";
@@ -225,30 +233,61 @@ if (formulario) {
       x.beginPath(); x.rect(-w / 2, -h / 2, w, h); x.clip();
       x.drawImage(img, -img.width * e / 2, -img.height * e / 2, img.width * e, img.height * e); x.restore();
       if (o.guias && o.modo !== "poster") { x.strokeStyle = "#9a9a9a"; x.lineWidth = Math.max(1, .02 * k); x.strokeRect(p.x * k, p.y * k, p.w * k, p.h * k); }
+      if (enPantalla && fotos[p.f] === tocada) { x.strokeStyle = "#d93600"; x.lineWidth = Math.max(3, .1 * k); x.strokeRect(...v.map((n) => n * k)); }
     }
   };
 
   const total = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`, cm = (n) => +n.toFixed(1);
+  /** [ancho, alto] en cm de una foto, como está quedando en la hoja. */
+  const mide = (f) => { const p = plan?.hojas.flat().find((q) => fotos[q.f] === f); return p && (p.giro ? [p.h, p.w] : [p.w, p.h]); };
   const mostrar = () => {
     const o = opciones(), mio = ++turno, hay = fotos.length > 0, lista = $("hojas"), papel = formulario.querySelector("[name=papel]:checked + span").textContent.toLowerCase();
     formulario.dataset.modo = o.modo; plan = null; $("problema").textContent = ""; campos.por.placeholder = o.por; lista.replaceChildren();
-    if (hay) try { plan = acomodar(fotos.map((f) => ({ r: f.img.width / f.img.height, copias: f.copias ?? cuantas() ?? (o.modo === "varias" && fotos.length === 1 ? o.por : 1) })), o); } catch (e) { $("problema").textContent = e.message; }
+    if (hay) try { plan = acomodar(fotos.map((f) => ({ r: f.img.width / f.img.height, medida: o.modo === "medida" ? f.medida : null, copias: f.copias ?? cuantas() ?? (o.modo === "varias" && fotos.length === 1 ? o.por : 1) })), o); } catch (e) { $("problema").textContent = e.message; }
     for (const id of ["imprimir", "bajar"]) $(id).disabled = !plan;
     $("resumen").textContent = !plan ? "" : o.modo === "poster" ? `Póster de ${cm(plan.final[0])} × ${cm(plan.final[1])} cm, ${total(plan.hojas.length, "hoja", "hojas")} ${papel}`
       : `${total(plan.hojas.reduce((n, q) => n + q.length, 0), "foto", "fotos")} en ${total(plan.hojas.length, "hoja", "hojas")} ${papel}`;
     if (!plan) return;
-    const una = plan.hojas.flat().find((p) => p.f === 0), real = una && (una.giro ? [una.h, una.w] : [una.w, una.h]);
-    if (o.modo === "medida" && o.medidas.length === 1 && real) for (const [n, v] of [["ancho", real[0]], ["alto", real[1]]]) if (n !== manda) campos[n].value = cm(v); // la otra medida sale sola
+    const iguales = fotos.every((f) => !f.medida && Math.abs(f.img.width / f.img.height / (fotos[0].img.width / fotos[0].img.height) - 1) < .02), real = mide(fotos[0]);
+    // la otra medida sale sola; si las fotos no son de la misma forma, cada una lleva la suya
+    if (o.modo === "medida" && o.medidas.length === 1 && real) for (const [n, v] of [["ancho", real[0]], ["alto", real[1]]]) if (n !== (manda || "alto")) { campos[n].value = iguales ? cm(v) : ""; campos[n].placeholder = iguales ? "" : "Según la foto"; }
     if (plan.hojas.flat().some((p) => { const i = fotos[p.f].img, w = p.giro ? p.h : p.w, h = p.giro ? p.w : p.h; return Math.min(i.width / w, i.height / h) * 2.54 < 90; })) $("problema").textContent = "Ojo: la foto es chica para ese tamaño y puede salir borrosa.";
     lista.classList.toggle("en-poster", o.modo === "poster"); lista.style.setProperty("--cols", o.cols);
-    plan.hojas.slice(0, 64).forEach((h) => { const l = crear("canvas"); l.setAttribute("role", "img"); l.setAttribute("aria-label", "Vista previa de la hoja"); lista.append(l); requestAnimationFrame(() => mio === turno && pintar(l, h, o, plan.hojas.length > 6 ? 40 : 75)); });
+    plan.hojas.slice(0, 64).forEach((h) => { const l = crear("canvas"); l.setAttribute("role", "img"); l.setAttribute("aria-label", "Vista previa de la hoja"); lista.append(l); requestAnimationFrame(() => mio === turno && pintar(l, h, o, plan.hojas.length > 6 ? 40 : 75, true));
+      l.addEventListener("click", (e) => { // qué foto tocó
+        const r = l.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * plan.w, y = (e.clientY - r.top) / r.height * plan.h, q = h.find((p) => { const [a, b, w, z] = p.ventana || [p.x, p.y, p.w, p.h]; return x >= a && x <= a + w && y >= b && y <= b + z; });
+        e.stopPropagation(); if (q) abrirMenu(fotos[q.f], e.clientX, e.clientY); else cerrarMenu();
+      }); });
   };
+
+  // -- lo que se le puede hacer a una foto: sale al tocarla, en la hoja o en la lista --
+  const menu = $("menu-foto"), suyos = Object.fromEntries(["alto", "ancho", "copias"].map((n) => [n, $(`f-${n}`)]));
+  const llenarMenu = (menos) => { const m = mide(tocada); if (m) for (const [n, v] of [["ancho", m[0]], ["alto", m[1]]]) if (n !== menos) suyos[n].value = cm(v); if (menos !== "copias") suyos.copias.value = tocada.copias ?? cuantas() ?? ""; };
+  const cerrarMenu = () => { if (menu.hidden) return; menu.hidden = true; tocada = null; mostrar(); };
+  const abrirMenu = (f, x, y) => {
+    tocada = f; mostrar(); menu.hidden = false; menu.classList.toggle("en-poster", campos.modo.value === "poster"); $("f-todas").hidden = fotos.length < 2; llenarMenu();
+    menu.style.left = `${Math.max(8, Math.min(x + 12, innerWidth - menu.offsetWidth - 8))}px`; menu.style.top = `${Math.max(8, Math.min(y - 20, innerHeight - menu.offsetHeight - 8))}px`;
+  };
+  /** Pasa a trabajar en centímetros sin que las demás cambien de tamaño. */
+  const enCm = () => { if (campos.modo.value === "medida") return; const m = mide(fotos.find((f) => f !== tocada) || tocada); poner("modo", "medida"); campos.medidas.value = ""; manda = "alto"; campos.alto.value = m ? cm(m[1]) : 10; };
+  for (const n of ["alto", "ancho"]) suyos[n].addEventListener("input", (e) => {
+    e.stopPropagation(); const v = parseFloat(suyos[n].value.replace(",", ".")); if (!tocada || !(v >= .5)) return; enCm(); tocada.medida = { [n]: Math.min(v, 200) }; mostrar(); llenarMenu(n);
+  });
+  suyos.copias.addEventListener("input", (e) => { e.stopPropagation(); if (!tocada) return; const v = parseInt(suyos.copias.value, 10); tocada.copias = v > 0 ? Math.min(v, 500) : null; listar(); });
+  $("f-recortar").addEventListener("click", async () => { const f = tocada; menu.hidden = true; const r = await recortar(f.img, { original: f.original }); tocada = null; if (r?.quitar) fotos.splice(fotos.indexOf(f), 1); else if (r?.img) f.img = r.img; listar(); });
+  $("f-todas").addEventListener("click", () => { // todas a la medida de esta
+    const m = mide(tocada), d = tocada.medida || (m && { alto: cm(m[1]) }); if (!d) return; poner("modo", "medida"); campos.medidas.value = ""; for (const f of fotos) f.medida = null; [manda] = Object.keys(d); campos.alto.value = campos.ancho.value = ""; campos[manda].value = d[manda]; cerrarMenu();
+  });
+  $("f-quitar").addEventListener("click", () => { fotos.splice(fotos.indexOf(tocada), 1); menu.hidden = true; tocada = null; listar(); });
+  $("f-listo").addEventListener("click", cerrarMenu);
+  document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !menu.contains(e.target) && !e.target.closest("#hojas canvas, .mini")) cerrarMenu(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" || (e.key === "Enter" && menu.contains(e.target) && e.target.matches("input"))) { if (!menu.hidden) e.preventDefault(); cerrarMenu(); } });
 
   const listar = () => {
     $("fotos").replaceChildren(...fotos.map((f) => {
       const b = crear("button", { type: "button", className: "mini" }), l = crear("canvas", { width: 144, height: 144 }), x = l.getContext("2d"), e = Math.min(144 / f.img.width, 144 / f.img.height);
-      x.imageSmoothingQuality = "high"; x.drawImage(f.img, (144 - f.img.width * e) / 2, (144 - f.img.height * e) / 2, f.img.width * e, f.img.height * e); b.setAttribute("aria-label", "Recortar o quitar esta foto"); b.append(l); if (f.copias) b.append(crear("b", { textContent: `×${f.copias}` }));
-      b.addEventListener("click", async () => { const r = await recortar(f.img, { copias: f.copias, original: f.original }); if (r?.quitar) fotos.splice(fotos.indexOf(f), 1); else if (r) { if (r.img) f.img = r.img; f.copias = r.copias; } if (r) listar(); }); return b;
+      x.imageSmoothingQuality = "high"; x.drawImage(f.img, (144 - f.img.width * e) / 2, (144 - f.img.height * e) / 2, f.img.width * e, f.img.height * e); b.setAttribute("aria-label", "Recortar esta foto o cambiarle el tamaño"); b.append(l); if (f.copias) b.append(crear("b", { textContent: `×${f.copias}` }));
+      b.addEventListener("click", () => { const r = b.getBoundingClientRect(); abrirMenu(f, r.left, r.bottom + 28); }); return b;
     })); $("tocar").hidden = !fotos.length; mostrar();
   };
   const agregar = async (archivos) => {
@@ -278,7 +317,7 @@ if (formulario) {
   formulario.addEventListener("submit", (e) => e.preventDefault());
   formulario.addEventListener("input", (e) => {
     const n = e.target.name; if (!n) return;
-    if (n === "alto" || n === "ancho") { manda = n; campos.medidas.value = ""; if (!campos[n].value) manda = campos.alto.value = campos.ancho.value = ""; }
+    if (n === "alto" || n === "ancho") { manda = n; campos.medidas.value = ""; for (const f of fotos) f.medida = null; if (!campos[n].value) manda = campos.alto.value = campos.ancho.value = ""; }
     if (n === "medidas") manda = campos.alto.value = campos.ancho.value = "";
     mostrar();
   });

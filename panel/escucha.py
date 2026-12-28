@@ -8,15 +8,17 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from collections.abc import Callable
 
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
 
-from .chats import Chats
-from .datos import Conflicto
-from .waia import Falla, Waia, firma_valida
+from .chats import LADO_FOTO, Chats
+from .datos import Conflicto, escribir_foto
+from .paso import Paso
+from .waia import EVENTOS, Falla, Waia, firma_valida
 
 CAMINO = "/whatsapp/aviso"
 MAX_AVISO = 6 * 1024 * 1024  # un lote del historial trae hasta 500 mensajes
@@ -25,7 +27,8 @@ _log = logging.getLogger("fbmcp.chats")
 
 
 class Escucha:
-    def __init__(self, chats: Chats, enlace: str, crear: Callable[[str], Waia] = Waia):
+    def __init__(self, chats: Chats, enlace: str, crear: Callable[[str], Waia] = Waia, paso: Paso | None = None):
+        self.paso = paso
         self.c, self.url, self.crear = chats, enlace + CAMINO, crear
         self._hay_archivos, self._recibiendo = asyncio.Event(), asyncio.Semaphore(4)
 
@@ -47,7 +50,7 @@ class Escucha:
         try:
             lineas = await w.lineas()
             id, secreto = await w.preparar_aviso(self.url)
-            self.c.ajustar(llave=llave, secreto=secreto, aviso_id=id, falla=None, cuenta=None)
+            self.c.ajustar(llave=llave, secreto=secreto, aviso_id=id, eventos=",".join(EVENTOS), falla=None, cuenta=None)
             for x in lineas:
                 self.c.poner_linea(x["id"], x["telefono"], x["nombre"], x["estado"])
             llego = await w.probar_aviso(id)
@@ -65,6 +68,42 @@ class Escucha:
                 await w.quitar_aviso(id)
             except Falla:
                 _log.warning("chats: no pude quitar el aviso en WAIA; sin el secreto aquí ya no se acepta nada")
+
+    # -- contestar -------------------------------------------------------------------------
+
+    async def contestar(self, chat: int, texto: str, clave: str, archivo: bytes = b"", nombre: str = "") -> None:
+        """Le manda al cliente de ese chat lo que escribió una persona. Es la única puerta de salida, y no la usa ningún agente."""
+        texto, w, c = texto.strip(), self._waia(), await asyncio.to_thread(self.c.chat, chat)
+        if not re.fullmatch(r"[\w-]{16,64}", clave):
+            raise Conflicto("Actualizá la página e intentá otra vez.")
+        if not texto and not archivo:
+            raise Conflicto("Escribí el mensaje.")
+        if len(texto) > (1024 if archivo else 4096):
+            raise Conflicto("Ese mensaje es muy largo.")
+        if not w or not self.c.hasta_cuando(c):
+            raise Conflicto("Pasaron más de 24 horas desde que escribió. Contestale desde WhatsApp.")
+        es_pdf, sha = archivo.startswith(b"%PDF-"), None
+        if archivo and not es_pdf:
+            sha = (await asyncio.to_thread(escribir_foto, archivo, self.c.fotos, LADO_FOTO))[0]
+        if archivo and not (self.paso and self.paso.enlace.startswith("https://")):
+            raise Conflicto("Los archivos solo se pueden mandar desde el panel de verdad.")
+        salida = await asyncio.to_thread(self.c.apartar_salida, chat, clave, texto)
+        if salida["estado"] in ("enviado", "entregado", "leido"):
+            return
+        if archivo:
+            datos = archivo if es_pdf else await asyncio.to_thread(self.c.ruta_foto(sha).read_bytes)
+            nombre = (re.sub(r"[^\w. ()-]", "", nombre).strip() or "documento.pdf")[-100:]
+            medio = {"link": await asyncio.to_thread(self.paso.poner, datos, "pdf" if es_pdf else "jpg")} | ({"caption": texto} if texto else {}) | ({"filename": nombre} if es_pdf else {})
+            tipo = "document" if es_pdf else "image"
+            cuerpo = {"type": tipo, tipo: medio}
+        else:
+            tipo, cuerpo = "text", {"type": "text", "text": {"body": texto}}
+        try:
+            r = await w.enviar(c["linea"], c["contacto"], cuerpo, clave)
+        except Falla as e:
+            await asyncio.to_thread(self.c.no_salio, salida, str(e) if e.codigo else "Fijate en WhatsApp antes de repetirlo.", bool(e.codigo))
+            raise
+        await asyncio.to_thread(self.c.salio, salida, r["id"], r["wamid"], tipo, sha, archivo if es_pdf else None, nombre if es_pdf else "")
 
     # -- recibir ---------------------------------------------------------------------------
 
@@ -112,13 +151,18 @@ class Escucha:
 
     async def revisar(self) -> None:
         """Lo que el aviso no trae solo: el estado de cada línea, un aviso apagado y el historial que no llegó."""
+        if self.paso:
+            self.paso.limpiar()
         w, id = self._waia(), self.c.ajuste("aviso_id")
         if not w:
             return
         try:
             for x in await w.lineas():
                 self.c.poner_linea(x["id"], x["telefono"], x["nombre"], "sin recibir" if x["recibe"] == "lost" else x["estado"])
-            if id and not await w.aviso_activo(id):
+            if id and self.c.ajuste("eventos") != ",".join(EVENTOS):
+                await w.escuchar(id)
+                self.c.ajustar(eventos=",".join(EVENTOS))
+            elif id and not await w.aviso_activo(id):
                 await w.activar_aviso(id)
             self.c.ajustar(falla=None)
         except Falla as e:

@@ -1,6 +1,6 @@
 """Los chats de WhatsApp del negocio, para aprender de ellos: qué piden, cómo se atiende y qué se podría automatizar.
 
-Solo entra información: aquí no hay forma de contestarle a un cliente. Viven en su propia base (chats.db), con las fotos
+Se contesta solo cuando una persona toca «Enviar»; los agentes no tienen cómo. Viven en su propia base (chats.db), con las fotos
 en chats-fotos. De los documentos se guarda el texto, no el archivo; de las notas de voz, solo que llegaron.
 
 Primero se aprende y después se propone: hasta que el agente lea todo el historial y el dueño diga que ya puede, aquí no se
@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 from . import documentos
 from .datos import Base, Conflicto, NoExiste, desde_iso, escribir_foto, iso, ruta_foto
 from .pedidos import TIPOS, mostrar_telefono
+from .waia import motivo
 
 GUARDAR_FOTOS = timedelta(days=90)  # y el texto de los documentos
 GUARDAR_TEXTO = timedelta(days=365)
@@ -42,6 +43,8 @@ CLASES = {"automatizar": "Se puede automatizar", "atencion": "Para atender mejor
 TEMAS = {**{k: v[0] for k, v in TIPOS.items()}, "consulta": "Solo preguntó", "nada": "Nada que vender"}
 AREAS = {"atencion": "Cómo atienden", "pedidos": "Cómo toman un pedido", "precios": "Precios y pagos", "documentos": "Documentos e impresiones",
          "entrega": "Entrega", "otros": "Lo demás"}
+VENTANA = timedelta(hours=24) - timedelta(minutes=5)  # WhatsApp solo deja contestar así hasta 24 horas después de que el cliente escribió
+AVANCE = {"sent": "enviado", "delivered": "entregado", "read": "leido"}
 RESUELTOS = ("atendido", "solo_saludo")
 _log = logging.getLogger("fbmcp.chats")
 
@@ -101,6 +104,13 @@ CREATE TABLE agenda (telefono TEXT PRIMARY KEY, nombre TEXT NOT NULL);  -- los c
 """, """
 ALTER TABLE mensajes ADD COLUMN original TEXT;  -- el documento tal como llegó, unos días, para imprimirlo
 CREATE TABLE leidos (chat_id INTEGER PRIMARY KEY, huella TEXT NOT NULL, datos TEXT NOT NULL, creado TEXT NOT NULL);  -- lo que la IA entendió, para no volver a preguntarle
+""", """
+CREATE TABLE salidas (  -- lo que se contesta desde el panel. Si no sale, no cuenta como contestado: por eso va aparte de los mensajes
+    id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats(id), clave TEXT NOT NULL UNIQUE, texto TEXT NOT NULL,
+    estado TEXT NOT NULL DEFAULT 'mandando' CHECK (estado IN ('mandando','enviado','entregado','leido','falla')),
+    motivo TEXT NOT NULL DEFAULT '', envio_id TEXT NOT NULL DEFAULT '', mensaje_id INTEGER, creado TEXT NOT NULL
+);
+CREATE INDEX salidas_chat ON salidas(chat_id, creado);
 """]
 
 _CIERRA = {"ok", "okay", "oki", "okey", "vaya", "listo", "gracias", "dale", "perfecto", "excelente", "amen", "bendiciones", "igualmente",
@@ -219,6 +229,8 @@ class Chats(Base):
             self._linea(cx, linea, str(c.get("phoneNumber") or ""))
             if tipo in ("message.received", "message.echo"):
                 self._uno(cx, linea, datos.get("message"), tipo == "message.echo", datos.get("contacts"), sobre.get("createdAt"))
+            elif tipo == "message.status":
+                self._avance(cx, datos)
             elif tipo == "message.edited":
                 if isinstance(datos.get("message"), dict) and datos.get("textAvailable") is not False:
                     self._uno(cx, linea, {**datos["message"], "id": datos.get("originalMessageId") or datos["message"].get("id")},
@@ -283,6 +295,10 @@ class Chats(Base):
         estado = ("perdida" if sin_archivo else "pendiente" if media else "") if baja else ""
         anuncio = m.get("referral") if isinstance(m.get("referral"), dict) else {}
         ya = cx.execute("SELECT id, tipo, editado FROM mensajes WHERE wamid=?", (wamid,)).fetchone()
+        if mio and not ya and texto and cx.execute(  # la copia de algo que salió de aquí y que todavía no tenía su número de WhatsApp
+                "UPDATE mensajes SET wamid=? WHERE id=(SELECT id FROM mensajes WHERE chat_id=? AND wamid LIKE 'msg\\_%' ESCAPE '\\' AND texto=? AND cuando>? LIMIT 1)",
+                (wamid, chat, texto[:8000], iso(self.reloj() - timedelta(minutes=30)))).rowcount:
+            return
         if ya and editado:
             cx.execute("UPDATE mensajes SET texto=?, editado=1 WHERE id=?", (texto[:8000], ya["id"]))
         elif ya and ya["tipo"] == "archivo" and tipo != "archivo":  # el historial manda primero un hueco y después la foto
@@ -296,6 +312,56 @@ class Chats(Base):
                        (wamid, chat, int(mio), tipo, texto[:8000], self._cuando(m.get("timestamp"), creado),
                         str(anuncio.get("headline") or anuncio.get("body") or "")[:200], archivo, estado, media or None,
                         self.ahora(), int(editado)))
+
+    # -- contestar -------------------------------------------------------------------------
+
+    def hasta_cuando(self, c: dict) -> datetime | None:
+        """Hasta qué hora deja WhatsApp contestarle a este chat desde aquí. None: ya no, o la conexión no está."""
+        ultimo = next((m["cuando"] for m in reversed(c["mensajes"]) if not m["mio"]), None)
+        hasta = desde_iso(ultimo) + VENTANA if ultimo else None
+        return hasta if hasta and hasta > self.reloj() and self.ajuste("llave") else None
+
+    def apartar_salida(self, chat: int, clave: str, texto: str) -> dict:
+        """Anota lo que se va a mandar, antes de mandarlo. Con la misma `clave` devuelve lo ya anotado."""
+        with self.tx() as cx:
+            cx.execute("INSERT OR IGNORE INTO salidas (chat_id, clave, texto, creado) VALUES (?,?,?,?)", (chat, clave, texto[:4096], self.ahora()))
+            f = dict(cx.execute("SELECT * FROM salidas WHERE clave=?", (clave,)).fetchone())
+        if f["chat_id"] != chat or f["texto"] != texto[:4096]:
+            raise Conflicto("Actualizá la página e intentá otra vez.")
+        return f
+
+    def salio(self, salida: dict, id: str, wamid: str, tipo: str = "text", foto: str | None = None, papel: bytes | None = None, nombre: str = "") -> None:
+        """Ya lo aceptaron: desde ahora es un mensaje más del chat."""
+        with self.tx() as cx:
+            f = cx.execute("INSERT INTO mensajes (wamid, chat_id, mio, tipo, texto, cuando, nombre_archivo, archivo, foto) VALUES (?,?,1,?,?,?,?,?,?) "
+                           "ON CONFLICT(wamid) DO UPDATE SET foto=excluded.foto RETURNING id",
+                           (wamid or id or f"panel:{salida['clave']}", salida["chat_id"], tipo, salida["texto"], self.ahora(), nombre[:200], "lista" if foto else "", foto)).fetchone()
+            cx.execute("UPDATE salidas SET estado='enviado', motivo='', envio_id=?, mensaje_id=? WHERE id=?", (id, f["id"], salida["id"]))
+        if papel:
+            self._guardar_papel(f["id"], papel)
+
+    def no_salio(self, salida: dict, motivo: str, seguro: bool = True) -> None:
+        """`seguro=False`: se cortó y no se sabe si salió. Se puede repetir con la misma clave."""
+        with self.tx() as cx:
+            cx.execute("UPDATE salidas SET estado=?, motivo=? WHERE id=?", ("falla" if seguro else "mandando", motivo[:300], salida["id"]))
+
+    def _avance(self, cx, d: dict) -> None:
+        """Entregado, leído, o que a última hora no pasó. Lo que se manda desde el celular también avisa, y no es de aquí."""
+        ids = [str(d[k]) for k in ("connectMessageId", "messageId") if d.get(k)]
+        f = ids and cx.execute(f"SELECT s.* FROM salidas s LEFT JOIN mensajes m ON m.id=s.mensaje_id WHERE s.envio_id IN ({','.join('?' * len(ids))}) OR m.wamid IN ({','.join('?' * len(ids))})",
+                               (*ids, *ids)).fetchone()
+        if not f:
+            return
+        wamid = next((i for i in ids if i.startswith("wamid.")), "")
+        if wamid:
+            cx.execute("UPDATE OR IGNORE mensajes SET wamid=? WHERE id=? AND wamid NOT LIKE 'wamid.%'", (wamid, f["mensaje_id"]))
+        if d.get("status") in ("failed", "held"):
+            cx.execute("UPDATE salidas SET estado='falla', motivo=?, mensaje_id=NULL WHERE id=?", (motivo(d.get("failureCode"), d.get("metaCode")), f["id"]))
+            cx.execute("DELETE FROM mensajes WHERE id=?", (f["mensaje_id"],))
+            return
+        orden, nuevo = ["mandando", "enviado", "entregado", "leido"], AVANCE.get(str(d.get("status")))
+        if nuevo and f["estado"] in orden and orden.index(nuevo) > orden.index(f["estado"]):
+            cx.execute("UPDATE salidas SET estado=? WHERE id=?", (nuevo, f["id"]))
 
     def _cuando(self, segundos, creado) -> str:
         """La hora del mensaje. Si no viene, la del aviso. Nunca en el futuro."""
@@ -442,6 +508,7 @@ class Chats(Base):
             cx.execute("DELETE FROM leidos WHERE creado<?", (iso(ahora - GUARDAR_FOTOS),))
             usados = {f["original"] for f in cx.execute("SELECT original FROM mensajes WHERE original IS NOT NULL")}
             cx.execute("DELETE FROM avisos WHERE creado<?", (iso(ahora - timedelta(days=10)),))
+            cx.execute("DELETE FROM salidas WHERE creado<?", (iso(ahora - timedelta(days=30)),))
             cx.execute("DELETE FROM borrados WHERE creado<?", (iso(ahora - timedelta(days=30)),))
         # Las recién escritas se dejan: su mensaje puede estar guardándose en este momento.
         viejas = {p.stem.removesuffix("-m") for p in self.fotos.glob("*.jpg") if p.stat().st_mtime < ahora.timestamp() - 3600}
@@ -453,7 +520,7 @@ class Chats(Base):
     def borrar_todo(self) -> None:
         with self.tx() as cx:
             cx.execute("DELETE FROM ajustes WHERE clave='propone'")
-            for tabla in ("temas", "propuestas", "ideas", "costumbres", "lecturas", "mensajes", "chats", "borrados", "avisos", "lineas", "agenda", "leidos"):
+            for tabla in ("salidas", "temas", "propuestas", "ideas", "costumbres", "lecturas", "mensajes", "chats", "borrados", "avisos", "lineas", "agenda", "leidos"):
                 cx.execute(f"DELETE FROM {tabla}")
         with self._conexion() as cx:
             cx.execute("VACUUM")
@@ -499,6 +566,9 @@ class Chats(Base):
             d = self._presentar(f)
             d["mensajes"] = [dict(m) for m in cx.execute(
                 "SELECT * FROM (SELECT * FROM mensajes WHERE chat_id=? ORDER BY cuando DESC, id DESC LIMIT 200) ORDER BY cuando, id", (id,))]
+            salidas = [dict(x) for x in cx.execute("SELECT * FROM salidas WHERE chat_id=? AND creado>? ORDER BY id", (id, iso(self.reloj() - timedelta(days=2))))]
+            d["avances"] = {x["mensaje_id"]: x["estado"] for x in salidas if x["mensaje_id"]}
+            d["fallidas"] = [x for x in salidas if x["estado"] == "falla" or x["estado"] == "mandando" and x["motivo"]]
             d["propuestas"] = [self._propuesta(p) for p in cx.execute(
                 f"{self._PROPUESTAS} WHERE p.chat_id=? AND p.estado='nueva' ORDER BY p.id", (id,))]
         return d

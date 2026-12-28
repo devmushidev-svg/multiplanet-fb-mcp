@@ -35,6 +35,8 @@ test("medidas exactas", () => {
     const [a] = acomodar([{ r, copias: 1 }], { ...base, modo: "medida", medidas: leerMedidas(dice) }).hojas[0], [x, y] = [a.w, a.h].sort((m, n) => m - n), [i, j] = [w, h].sort((m, n) => m - n);
     assert.ok(Math.abs(x - i) < 1e-9 && Math.abs(y - j) < 1e-9, dice);
   }
+  const [chica, grande] = acomodar([{ r: 1, copias: 1 }, { r: 0.5, copias: 1, medida: { alto: 12 } }], { ...base, modo: "medida", medidas: leerMedidas("5 alto") }).hojas[0].sort((m, n) => m.w * m.h - n.w * n.h); // todas a 5, esta a 12
+  assert.deepEqual([[chica.w, chica.h], [grande.w, grande.h].sort((m, n) => m - n)], [[5, 5], [6, 12]]);
   const lleno = acomodar([{ r: 1, copias: 1 }], { ...base, modo: "medida", llenar: true, medidas: leerMedidas("10x15") }).hojas[0][0]; // solo si la persona lo pide
   assert.deepEqual([lleno.w, lleno.h].sort((a, b) => a - b), [10, 15]);
   assert.throws(() => acomodar([{ r: 1, copias: 1 }], { ...base, modo: "medida", medidas: leerMedidas("23") }), /23 cm no cabe/);
