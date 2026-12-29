@@ -347,7 +347,7 @@ class IA:
                     raise Conflicto("La IA no respondió. Probá otra vez en un momento.") from None
             await asyncio.sleep(1)
         if r.status_code == 429:
-            raise Conflicto("Se acabó lo gratis de hoy. Vuelve a servir a las 6 de la tarde.")
+            raise Conflicto("Se acabó lo gratis de la IA. Vuelve sola, pero puede tardar hasta un día. Lo demás del panel sigue sirviendo.")  # Cloudflare dice medianoche UTC; en la práctica son unas 24 h
         if r.status_code in (401, 403):
             raise Conflicto("Cloudflare no aceptó la llave. Revisá que tenga permiso de Workers AI.")
         if r.status_code != 200 or not isinstance(d, dict) or not d.get("success"):
