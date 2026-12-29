@@ -86,7 +86,7 @@ _CUAL = "Son dos copias de la misma foto, una girada al revés de la otra. ¿En 
 _QUE_ES = """¿Qué es esta foto que un cliente mandó a una papelería? Contestá solo una palabra:
 curriculum: solo si en la hoja dice CURRICULUM y tiene los datos llenos a mano
 borrador: cualquier otra hoja escrita a mano con lapicero, aunque diga constancia, carta, renuncia o recomendación
-identidad: una cédula, tarjeta de identidad, licencia, carnet o pasaporte, por cualquiera de sus dos lados
+identidad: una tarjeta plástica de identidad, cédula, licencia o carnet, o un pasaporte, por cualquiera de sus dos lados, aunque diga «documento»
 titulo: un título, diploma o certificado de estudios
 documento: cualquier otro papel con letra de imprenta: recibo, constancia ya impresa o captura con texto
 retrato: la cara de una sola persona, como foto de carnet
@@ -433,7 +433,10 @@ class IA:
             im = await asyncio.to_thread(enderezar.recortar, im, caja)
             n = [int(x) for x in re.findall(r"\d+", await self._mirar(await asyncio.to_thread(enderezar.jpg, im, 900), _ESQUINAS, 120))]
             if len(n) >= 8 and max(n[:8]) <= 1000:
-                im = await asyncio.to_thread(enderezar.aplanar, im, [n[i:i + 2] for i in range(0, 8, 2)], tarjeta) or im
+                esquinas = [n[i:i + 2] for i in range(0, 8, 2)]
+                for _ in range(2):  # la segunda vuelta ya parte de cerca
+                    esquinas = await asyncio.to_thread(enderezar.afinar, im, esquinas)
+                im = await asyncio.to_thread(enderezar.aplanar, im, esquinas, tarjeta) or im
         return base64.b64encode(await asyncio.to_thread(enderezar.jpg, im, 1700)).decode()
 
     async def que_es(self, foto: bytes) -> str:

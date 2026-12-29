@@ -304,3 +304,17 @@ def test_el_word_se_baja_con_la_cedula_y_el_titulo(equipo):  # noqa: F811
     assert bajar("[[[0, 8.56]]]").content[:2] == b"PK"  # solo la cédula, sin nada escrito
     for malo in ("[[[7, 8]]]", "[[0]]", "no", '[[[0, "x"]]]', "{}", "[]"):
         assert bajar(malo).status_code == 409, malo
+
+
+def test_la_orilla_se_busca_en_la_foto_y_no_se_confia_en_la_ia():
+    """La IA marca las esquinas a ojo; una franja negra dentro de la tarjeta no debe confundirse con su orilla."""
+    im = Image.new("RGB", (800, 600), (120, 85, 60))
+    d, de_verdad = ImageDraw.Draw(im), [(110, 120), (690, 90), (705, 470), (125, 500)]
+    d.polygon(de_verdad, fill=(235, 238, 242))
+    d.polygon([(112, 150), (691, 120), (693, 170), (114, 200)], fill=(20, 20, 20))
+    a_ojo = [[(y + dy) * 1000 / 600, (x + dx) * 1000 / 800] for (x, y), (dx, dy) in zip(de_verdad, [(30, -25), (-28, 30), (25, 28), (-30, -26)])]
+    esquinas = enderezar.afinar(im, enderezar.afinar(im, a_ojo))
+    for (y, x), (vx, vy) in zip(esquinas, de_verdad):
+        assert abs(x * .8 - vx) < 9 and abs(y * .6 - vy) < 9  # 1.5 % del ancho; la IA iba a 40
+    sin_orilla = enderezar.afinar(Image.new("RGB", (800, 600), "white"), a_ojo)  # no se ve nada: queda como dijo la IA
+    assert sum(sin_orilla, []) == pytest.approx(sum(a_ojo, []))
