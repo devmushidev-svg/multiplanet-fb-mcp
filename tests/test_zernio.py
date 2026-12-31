@@ -201,3 +201,40 @@ def test_la_pantalla_de_conexion_muestra_los_dos_y_no_se_cae(chats, z):  # noqa:
     for x in ("Tigo", "Tienda", "volvé a conectarla en WAIA Connect", "Dejar de recibir por Zernio", "WAIA Connect y Zernio", "Zernio no respondió."):
         assert x in texto
     assert "sk_llave" not in texto
+
+
+def test_un_numero_se_pasa_de_waia_a_zernio_con_sus_chats(chats, z):  # noqa: F811
+    e, falso = z
+    chats.recibir(llega("wamid.v9"))  # entró por WAIA, con el número 5040…99
+    chats.recibir(llega("wamid.viejo", 20, "50400000002"))
+    chats.poner_linea("conn_1", "50400000099", "Tigo", "connected")
+    chats.poner_historial("conn_1", "completo")
+    otra = "ab" * 12
+    nuevo = aviso("wamid.n1", accountId=otra, datos={"account": {"id": otra, "platform": "whatsapp", "username": "+504 0000-0099"}})
+    chats.recibir(traducir(nuevo))  # llega un mensaje antes de saber que se pasó: al mismo chat de siempre
+    assert {x["id"] for x in chats.lineas()} == {LINEA, "conn_1"} and len(chats.chat(1)["mensajes"]) == 2
+    chats.poner_linea(f"zer_{otra}", "50400000099", "Tienda", "disconnected")  # todavía no está conectado: no se mueve
+    assert "conn_1" in {x["id"] for x in chats.lineas()}
+    chats.poner_linea(f"zer_{otra}", "50400000099", "Tienda", "connected")
+    for estado in ("disconnected", "connected"):  # WAIA sigue contando lo suyo un rato, y ya no la regresa
+        chats.poner_linea("conn_1", "50400000099", "Tigo", estado)
+    chats.recibir({"id": "evt_fin", "type": "connection.disconnected", "connection": {"id": "conn_1", "phoneNumber": "+50400000099"}, "data": {}})
+    linea = next(x for x in chats.lineas() if x["telefono"] == "50400000099")
+    assert (linea["id"], linea["estado"], linea["historial"], linea["chats"]) == (f"zer_{otra}", "connected", "completo", 2) and len(chats.lineas()) == 2
+    chats.recibir(llega("wamid.tarde", 1))  # un aviso atrasado de WAIA
+    assert chats.chat(1)["linea"] == f"zer_{otra}" and [m["texto"] for m in chats.chat(1)["mensajes"]].count("Hola, ¿hacen toppers?") == 3
+    asyncio.run(e.traer_viejos())  # Zernio repite el historial: lo que ya estaba no se duplica
+    assert chats.numeros()["mensajes"] == 153 and chats.chat(1)["id"] == 1
+    asyncio.run(e.contestar(1, "Con gusto", CLAVE))
+    assert falso.mandados[0][0]["accountId"] == otra
+    chats.poner_linea(f"zer_{otra}", "50400000099", "Tienda", "disconnected")
+    chats.poner_linea("conn_1", "50400000099", "Tigo", "connected")  # y si se regresa a WAIA, también
+    assert chats.chat(1)["linea"] == "conn_1"
+
+
+def test_si_ya_habia_un_chat_del_mismo_cliente_se_juntan(chats):  # noqa: F811
+    chats.recibir(llega("wamid.a"))
+    chats.recibir({**llega("wamid.b"), "id": "evt_b", "connection": {"id": LINEA}})  # sin decir qué número es
+    assert len(chats.lineas()) == 2
+    chats.poner_linea(LINEA, "50400000099", "Tienda", "connected")
+    assert len(chats.lineas()) == 1 and [m["wamid"] for m in chats.chat(1)["mensajes"]] == ["wamid.a", "wamid.b"]

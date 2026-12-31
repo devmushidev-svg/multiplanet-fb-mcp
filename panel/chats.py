@@ -50,6 +50,7 @@ AREAS = {"atencion": "Cómo atienden", "pedidos": "Cómo toman un pedido", "prec
 VENTANA = timedelta(hours=24) - timedelta(minutes=5)  # WhatsApp solo deja contestar así hasta 24 horas después de que el cliente escribió
 AVANCE = {"sent": "enviado", "delivered": "entregado", "read": "leido"}
 RESUELTOS = ("atendido", "solo_saludo")
+CAIDAS = ("disconnected", "banned", "restricted", "sin recibir")  # estados de una línea en los que no llega nada, o no todo
 _log = logging.getLogger("fbmcp.chats")
 
 MIGRACIONES = ["""
@@ -209,7 +210,28 @@ class Chats(Base):
 
     def poner_linea(self, id: str, telefono: str = "", nombre: str = "", estado: str = "") -> None:
         with self.tx() as cx:
-            self._linea(cx, id, telefono, nombre, estado)
+            if self._cual(cx, id, telefono, estado) == id:
+                self._linea(cx, id, telefono, nombre, estado)
+
+    def _cual(self, cx, id: str, telefono: str, estado: str = "") -> str:
+        """Con qué línea se guarda lo de ese número. Si el número se pasó de una conexión a otra (de WAIA a Zernio, o al revés), sus chats
+        se van con él. Lo que todavía llegue de la conexión vieja se guarda en la misma línea, y no la mueve."""
+        telefono = re.sub(r"\D", "", telefono)
+        otra = telefono and cx.execute("SELECT id, estado FROM lineas WHERE telefono=? AND id<>?", (telefono, id)).fetchone()
+        if not otra:
+            return id
+        if not estado or estado in CAIDAS or (otra["estado"] not in CAIDAS and not id.startswith("zer_")):
+            return otra["id"]
+        self._linea(cx, id, telefono, "", estado)
+        cx.execute("UPDATE lineas SET (nombre, historial, progreso)=(SELECT nombre, historial, progreso FROM lineas WHERE id=?) WHERE id=?", (otra["id"], id))
+        for c in cx.execute("SELECT v.id, n.id AS ya FROM chats v JOIN chats n ON n.contacto=v.contacto AND n.linea=? WHERE v.linea=?", (id, otra["id"])).fetchall():
+            for tabla in ("mensajes", "temas", "propuestas", "salidas"):
+                cx.execute(f"UPDATE {tabla} SET chat_id=? WHERE chat_id=?", (c["id"], c["ya"]))
+            cx.execute("DELETE FROM leidos WHERE chat_id IN (?,?)", (c["id"], c["ya"]))
+            cx.execute("DELETE FROM chats WHERE id=?", (c["ya"],))
+        cx.execute("UPDATE chats SET linea=? WHERE linea=?", (id, otra["id"]))
+        cx.execute("DELETE FROM lineas WHERE id=?", (otra["id"],))
+        return id
 
     def _linea(self, cx, id: str, telefono: str = "", nombre: str = "", estado: str = "") -> None:
         cx.execute("INSERT INTO lineas (id, telefono, nombre, estado, visto) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
@@ -236,6 +258,10 @@ class Chats(Base):
                 return
             if not linea:
                 return
+            nuevo = ""
+            if tipo in ("connection.status_changed", "connection.disconnected", "connection.created"):
+                nuevo = str(datos.get("status") or ("disconnected" if tipo.endswith("disconnected") else "connected"))[:40]
+            suya, linea = linea, self._cual(cx, linea, str(c.get("phoneNumber") or ""), nuevo)
             self._linea(cx, linea, str(c.get("phoneNumber") or ""))
             if tipo in ("message.received", "message.echo"):
                 self._uno(cx, linea, datos.get("message"), tipo == "message.echo", datos.get("contacts"), sobre.get("createdAt"))
@@ -252,9 +278,8 @@ class Chats(Base):
                 self._lote(cx, linea, datos)
             elif tipo.startswith("history."):
                 self._historial(cx, linea, tipo, datos)
-            elif tipo in ("connection.status_changed", "connection.disconnected", "connection.created"):
-                estado = datos.get("status") or ("disconnected" if tipo.endswith("disconnected") else "connected")
-                cx.execute("UPDATE lineas SET estado=? WHERE id=?", (str(estado)[:40], linea))
+            elif nuevo and suya == linea:
+                cx.execute("UPDATE lineas SET estado=? WHERE id=?", (nuevo, linea))
 
     def recibir_lote(self, linea: str, lote: dict) -> int:
         """Un lote del historial pedido a mano (cuando el aviso no pudo llegar). Devuelve cuántos mensajes no estaban."""

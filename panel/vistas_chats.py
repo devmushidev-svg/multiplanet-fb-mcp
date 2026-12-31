@@ -8,7 +8,7 @@ from datetime import timedelta
 
 from . import vistas_trabajo
 from .archivos import url
-from .chats import AREAS, CLASES, NOMBRE_TIPO, TEMAS, Chats
+from .chats import AREAS, CAIDAS, CLASES, NOMBRE_TIPO, TEMAS, Chats
 from .datos import desde_iso, hora_12
 from .ia import saludar
 from .html import Html, h
@@ -30,8 +30,6 @@ def saludo(hora: int) -> str:
     return f"{saludar(hora)}, Multiplanet 😊 ¿En qué podemos ayudarle?"
 
 
-CAIDAS = ("disconnected", "banned", "restricted", "sin recibir")  # estados en los que no llega nada, o no todo
-
 class VistasChats:
     def __init__(self, chats: Chats, marco: Marco, con_agente: bool, lee_ia=lambda: False, respuestas=lambda: []):
         self.c, self.m, self.con_agente, self.lee_ia, self.respuestas = chats, marco, con_agente, lee_ia, respuestas
@@ -39,8 +37,10 @@ class VistasChats:
     # -- piezas ----------------------------------------------------------------------------
 
     def _linea(self, c: dict) -> str:
-        """Tigo o Claro, solo si hay más de una."""
-        return (c["linea_nombre"] or mostrar_telefono(c["linea_telefono"])) if len(self.c.lineas()) > 1 else ""
+        """Tigo o Claro, solo si hay más de una. Si las dos se llaman igual, el número."""
+        lineas = self.c.lineas()
+        nombre = c["linea_nombre"] if sum(x["nombre"] == c["linea_nombre"] for x in lineas) == 1 else ""
+        return (nombre or mostrar_telefono(c["linea_telefono"])) if len(lineas) > 1 else ""
 
     @staticmethod
     def _vista_previa(c: dict) -> str:
@@ -390,7 +390,7 @@ class VistasChats:
                        h("small", "Se guarda en tu servidor y no se vuelve a mostrar. Una no quita a la otra: podés tener un número en cada una.")))
         estado = conectado and [
             h("ul", (h("li", h("span", h("b", x["nombre"] or mostrar_telefono(x["telefono"]) or "Línea"),
-                                h("small", f" {x['chats']} chats")), h("span", dice, class_=f"et {clase}"))
+                                h("small", " · ".join(filter(None, (x["nombre"] and mostrar_telefono(x["telefono"]), f"{x['chats']} chats"))))), h("span", dice, class_=f"et {clase}"))
                      for x in lineas for clase, dice in [self._estado_linea(x)]), class_="tarifas lineas") if lineas else
             nota("ojo", "La llave sirve, pero todavía no hay ningún número conectado."),
             zernio and lineas and not any(x["id"].startswith("zer_") for x in lineas) and nota("ojo", "La llave de Zernio sirve, pero ahí todavía no hay ningún número de WhatsApp."),
