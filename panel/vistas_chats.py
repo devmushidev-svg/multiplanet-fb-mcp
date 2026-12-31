@@ -30,6 +30,8 @@ def saludo(hora: int) -> str:
     return f"{saludar(hora)}, Multiplanet 😊 ¿En qué podemos ayudarle?"
 
 
+CAIDAS = ("disconnected", "banned", "restricted", "sin recibir")  # estados en los que no llega nada, o no todo
+
 class VistasChats:
     def __init__(self, chats: Chats, marco: Marco, con_agente: bool, lee_ia=lambda: False, respuestas=lambda: []):
         self.c, self.m, self.con_agente, self.lee_ia, self.respuestas = chats, marco, con_agente, lee_ia, respuestas
@@ -127,10 +129,10 @@ class VistasChats:
 
     def _problema(self, sesion):
         ver = sesion["dueno"] and h("p", h("a", "Ver la conexión", href="/panel/chats/conexion"))
-        if falla := self.c.ajuste("falla"):
+        if falla := self.c.ajuste("falla") or self.c.ajuste("z_falla"):
             return ("ojo", falla, ver)
         caidas = [x["nombre"] or mostrar_telefono(x["telefono"]) or "una línea" for x in self.c.lineas()
-                  if x["estado"] in ("disconnected", "banned", "sin recibir")] if self.c.conectado() else []
+                  if x["estado"] in CAIDAS] if self.c.conectado() else []
         return ("ojo", f"No están llegando mensajes de {' ni de '.join(caidas)}.", ver) if caidas else None
 
     # -- un chat ---------------------------------------------------------------------------
@@ -202,7 +204,7 @@ class VistasChats:
                      h("div", h("p", h("span"), h("button", "Quitar", type="button", class_="enlace"), class_="adjunto", hidden=True),
                        h("textarea", name="texto", rows=1, maxlength=4096, placeholder="Escribí aquí", aria_label="Tu respuesta"), class_="escribir"),
                      h("button", icono("publicar"), h("span", "Enviar"), class_="principal"), h("p", class_="malo", role="alert"), id="contestar", data_wa=c["telefono"] and f"https://wa.me/{c['telefono']}" or None, data_ruta=f"/panel/chats/{c['id']}")
-        return [self.c.ajuste("llave") and c["mensajes"] and h("small", "Escribió hace más de 24 horas. A esta altura, WhatsApp solo deja contestar desde su app."),
+        return [self.c.puede_mandar(c["linea"]) and c["mensajes"] and h("small", "Escribió hace más de 24 horas. A esta altura, WhatsApp solo deja contestar desde su app."),
                 c["telefono"] and h("a", "Abrir en WhatsApp", href=f"https://wa.me/{c['telefono']}", target="_blank", rel="noopener noreferrer", class_="boton principal")]
 
     def _conversacion(self, sesion, c: dict) -> Html:
@@ -360,8 +362,9 @@ class VistasChats:
     # -- la conexión -----------------------------------------------------------------------
 
     def _estado_linea(self, x: dict) -> tuple[str, str]:
-        if x["estado"] in ("disconnected", "banned", "sin recibir"):
-            return "tarde", {"banned": "WhatsApp bloqueó este número"}.get(x["estado"], "Desconectada: volvé a conectarla en WAIA Connect")
+        por = "Zernio" if x["id"].startswith("zer_") else "WAIA Connect"
+        if x["estado"] in CAIDAS:
+            return "tarde", {"banned": "WhatsApp bloqueó este número", "restricted": "Meta le puso un límite a este número"}.get(x["estado"], f"Desconectada: volvé a conectarla en {por}")
         if x["historial"] == "llegando":
             return "haciendo", "Trayendo los chats viejos" + (f" ({x['progreso']} %)" if x["progreso"] else "")
         return "listo", {"completo": "Recibiendo. Chats viejos completos", "sin permiso": "Recibiendo solo lo nuevo",
@@ -369,6 +372,7 @@ class VistasChats:
 
     def conexion(self, sesion, aviso=None) -> Html:
         conectado, lineas, cuenta = self.c.conectado(), self.c.lineas(), self.c.ajuste("cuenta")
+        waia, zernio = bool(self.c.ajuste("secreto")), bool(self.c.ajuste("z_secreto"))
         sitio = h("a", "waiaconnect.com", href="https://waiaconnect.com", target="_blank", rel="noopener noreferrer")
 
         def form(que, texto, clase=None, *mas):
@@ -381,15 +385,15 @@ class VistasChats:
                     h("p", "Tocá «Connect your number» y elegí «Coexistence»: así tu WhatsApp sigue funcionando igual en el celular.")),
                   h("li", h("b", "Decí que sí al historial"), h("p", "Es una sola oportunidad, y trae hasta 6 meses de chats.")),
                   h("li", h("b", "Creá una llave (API key) y pegala aquí"), h("p", "Lo demás se arma solo.")), class_="pasos-conexion")
-        pegar = form("conectar", "Cambiar la llave" if conectado else "Conectar", "principal",
-                     h("label", "Llave de WAIA Connect", h("input", type="password", name="llave", required=True, maxlength=300,
-                                                           autocomplete="off", placeholder="wc_live_…"),
-                       h("small", "Se guarda en tu servidor y no se vuelve a mostrar.")))
+        pegar = form("conectar", "Conectar", "principal",
+                     h("label", "Llave de WAIA Connect o de Zernio", h("input", type="password", name="llave", required=True, maxlength=300, autocomplete="off"),
+                       h("small", "Se guarda en tu servidor y no se vuelve a mostrar. Una no quita a la otra: podés tener un número en cada una.")))
         estado = conectado and [
             h("ul", (h("li", h("span", h("b", x["nombre"] or mostrar_telefono(x["telefono"]) or "Línea"),
                                 h("small", f" {x['chats']} chats")), h("span", dice, class_=f"et {clase}"))
                      for x in lineas for clase, dice in [self._estado_linea(x)]), class_="tarifas lineas") if lineas else
-            nota("ojo", "La llave sirve, pero en WAIA Connect todavía no hay ningún número conectado."),
+            nota("ojo", "La llave sirve, pero todavía no hay ningún número conectado."),
+            zernio and lineas and not any(x["id"].startswith("zer_") for x in lineas) and nota("ojo", "La llave de Zernio sirve, pero ahí todavía no hay ningún número de WhatsApp."),
             cuenta and nota("ojo", "La prueba de WAIA Connect ya se venció: puede dejar de llegar lo nuevo." if cuenta == "vencida" else
                             f"La prueba de WAIA Connect está por terminar{f' ({cuenta} días)' if cuenta != 'por vencer' else ''}.")]
         return self.m.pagina(
@@ -406,7 +410,7 @@ class VistasChats:
               "que vos le des permiso en Aprendido.")),
             h("section", h("h2", "Quién ve los mensajes"), h("ul",
               h("li", "En este panel, solo vos. Tu equipo no ve esta parte."),
-              h("li", "Los mensajes pasan por WAIA Connect, la empresa que hace la conexión con WhatsApp."),
+              h("li", "Los mensajes pasan por la empresa que hace la conexión con WhatsApp: ", " y ".join(filter(None, (waia and "WAIA Connect", zernio and "Zernio"))) or "WAIA Connect o Zernio", "."),
               h("li", "La IA que uses como agente de atención lee los textos, las fotos y los documentos, incluida una cédula si alguien la manda. "
                       "No le llegan el nombre ni el teléfono del contacto, pero sí lo que el cliente escriba y lo que diga el documento. Los números de 9 cifras o más van tapados."),
               h("li", "Las fotos y el texto de los documentos se borran a los 90 días; los mensajes, al año. Las notas de voz no se escuchan."),
@@ -416,15 +420,16 @@ class VistasChats:
               h("li", "No mandés mensajes masivos ni a gente que no te ha escrito."),
               h("li", "No instalés extensiones que lean WhatsApp Web ni apps como WhatsApp Plus o GB."),
               h("li", "El riesgo así es bajo, pero no es cero: los bloqueos los decide WhatsApp."), class_="lista-simple")),
-            conectado and h("details", h("summary", "Cambiar la llave"), pegar, class_="mas"),
+            conectado and h("details", h("summary", "Conectar otro número o cambiar la llave"), pegar, class_="mas"),
             (conectado or lineas) and h(
                 "details", h("summary", "Desconectar o borrar"),
-                conectado and form("desconectar", "Dejar de recibir mensajes"),
+                waia and form("desconectar", "Dejar de recibir por WAIA Connect"),
+                zernio and form("desconectar_zernio", "Dejar de recibir por Zernio"),
                 form("borrar", "Borrar todos los chats de aquí", "peligro",
                      h("label", h("input", type="checkbox", name="seguro", value="1", required=True),
                        "Sí, borrar los chats, las fotos y las ideas del panel. En tu WhatsApp no se borra nada.", class_="opcion")),
                 class_="mas"),
-            sesion=sesion, aviso=aviso or (self._problema() if self.c.ajuste("falla") else None), clase="angosta")
+            sesion=sesion, aviso=aviso or (self._problema(sesion) if self.c.ajuste("falla") or self.c.ajuste("z_falla") else None), clase="angosta")
 
     # -- para anotar un pedido -------------------------------------------------------------
 

@@ -179,7 +179,7 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
         try:
             if que == "conectar":
                 await escucha.conectar(str(form.get("llave", "")))
-                return ir("/panel/chats/conexion", None if chats.ajuste("falla") else "conectado")
+                return ir("/panel/chats/conexion", None if chats.ajuste("falla") or chats.ajuste("z_falla") else "conectado")
             if que == "agenda":
                 archivo = form.get("archivo")
                 if not getattr(archivo, "filename", None):
@@ -189,6 +189,9 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
                 return pagina(ver.conexion(sesion, ("bien", f"Listo: leí {len(contactos)} números y {n} chats ya salen con su nombre.")))
             if que == "desconectar":
                 await escucha.desconectar()
+            if que == "desconectar_zernio":
+                await escucha.desconectar_zernio()
+            if que in ("desconectar", "desconectar_zernio"):
                 return ir("/panel/chats/conexion", "desconectado")
             if que == "borrar" and form.get("seguro") == "1":
                 await asyncio.to_thread(chats.borrar_todo)

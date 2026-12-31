@@ -196,7 +196,11 @@ class Chats(Base):
                     cx.execute("INSERT OR REPLACE INTO ajustes VALUES (?,?)", (clave, valor))
 
     def conectado(self) -> bool:
-        return bool(self.ajuste("secreto"))
+        return bool(self.ajuste("secreto") or self.ajuste("z_secreto"))
+
+    def puede_mandar(self, linea: str) -> bool:
+        """Si está la llave de la conexión por donde entra ese número."""
+        return bool(self.ajuste("z_llave" if linea.startswith("zer_") else "llave"))
 
     def lineas(self) -> list[dict]:
         with self._conexion() as cx:
@@ -252,11 +256,18 @@ class Chats(Base):
                 estado = datos.get("status") or ("disconnected" if tipo.endswith("disconnected") else "connected")
                 cx.execute("UPDATE lineas SET estado=? WHERE id=?", (str(estado)[:40], linea))
 
-    def recibir_lote(self, linea: str, lote: dict) -> None:
-        """Un lote del historial pedido a mano (cuando el aviso no pudo llegar)."""
+    def recibir_lote(self, linea: str, lote: dict) -> int:
+        """Un lote del historial pedido a mano (cuando el aviso no pudo llegar). Devuelve cuántos mensajes no estaban."""
+        cuantos = "SELECT count(*) FROM mensajes m JOIN chats c ON c.id=m.chat_id WHERE c.linea=?"
         with self.tx() as cx:
             self._linea(cx, linea)
+            antes = cx.execute(cuantos, (linea,)).fetchone()[0]
             self._lote(cx, linea, lote)
+            return cx.execute(cuantos, (linea,)).fetchone()[0] - antes
+
+    def poner_historial(self, linea: str, estado: str) -> None:
+        with self.tx() as cx:
+            cx.execute("UPDATE lineas SET historial=? WHERE id=?", (estado, linea))
 
     def _lote(self, cx, linea: str, datos: dict) -> None:
         for x in datos.get("messages") or []:
@@ -266,7 +277,7 @@ class Chats(Base):
             if isinstance(contacto, dict):
                 contacto = contacto.get("wa_id") or contacto.get("user_id")
             conexion = x.get("connect") or x["message"].get("connect") or {}
-            self._uno(cx, linea, x["message"], x.get("direction") == "out", None, None, contacto=str(contacto or ""),
+            self._uno(cx, linea, x["message"], x.get("direction") == "out", [{"profile": {"name": x["name"]}}] if x.get("name") else None, None, contacto=str(contacto or ""),
                       sin_archivo=((conexion.get("media") or {}).get("status") == "unavailable"))
         progreso = datos.get("progress")
         cx.execute("UPDATE lineas SET historial='llegando', progreso=coalesce(max(coalesce(progreso, 0), ?), progreso) "
@@ -325,7 +336,7 @@ class Chats(Base):
         """Hasta qué hora deja WhatsApp contestarle a este chat desde aquí. None: ya no, o la conexión no está."""
         ultimo = next((m["cuando"] for m in reversed(c["mensajes"]) if not m["mio"]), None)
         hasta = desde_iso(ultimo) + VENTANA if ultimo else None
-        return hasta if hasta and hasta > self.reloj() and self.ajuste("llave") else None
+        return hasta if hasta and hasta > self.reloj() and self.puede_mandar(c["linea"]) else None
 
     def saludado(self, c: dict) -> bool:
         """Si hoy ya se le escribió algo a este cliente."""

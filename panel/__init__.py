@@ -16,7 +16,8 @@
     taller.py        la dirección del programa que arma los videos
 
     chats.py         los chats de WhatsApp y lo que se aprende de ellos (en su propia base)
-    waia.py          la conexión oficial de WhatsApp; solo recibe
+    waia.py          la conexión oficial de WhatsApp, por WAIA Connect
+    zernio.py        la misma conexión, por Zernio: sirve para un segundo número
     escucha.py       la dirección a donde llegan los mensajes, y las fotos por bajar
 """
 
