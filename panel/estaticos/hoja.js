@@ -141,8 +141,29 @@ export function ocupar(...dice) {
   pasos = dice.map(([s, t, mas = ""]) => setTimeout(() => { c.querySelector("b").textContent = t; c.querySelector("small").textContent = mas; }, s * 1000)); if (dice.length) { [, c.querySelector("b").textContent, c.querySelector("small").textContent = ""] = dice[0]; c.scrollIntoView?.({ block: "nearest" }); }
 }
 
-/** Le avisa al chat de a la par que ya se mandó a imprimir. */
-export const impreso = () => { if (parent !== self) parent.postMessage("impreso", location.origin); };
+/** Le avisa al chat de a la par que ya se mandó a imprimir: cuántas hojas y cuánto es. */
+export const impreso = (hojas = 0, precio = "") => { if (parent !== self) parent.postMessage({ impreso: true, hojas, precio }, location.origin); };
+
+/** Cuánto es según las tarifas del dueño ([nombre, desde, centavos]). Solo si hay una sola que calce con ese papel y esa tinta; si no, null: mejor callar que cobrar mal. */
+export function cobrar(tarifas, papel, gris, n, foto = false) {
+  const plano = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const calza = ([nombre]) => {
+    const t = plano(nombre), p = t.match(/carta|oficio|legal|a4|tabloide/)?.[0] || "carta", negro = /negr|\bb\/?n\b/.test(t), color = /color/.test(t);
+    return /foto|imagen/.test(t) === foto && p === papel && negro !== color && negro === gris;
+  };
+  const van = (tarifas || []).filter(calza), sirve = van.filter(([, desde]) => desde <= n).sort((a, b) => a[1] - b[1]);
+  return n > 0 && sirve.length && new Set(van.map(([x]) => plano(x))).size === 1 ? sirve.at(-1)[2] * n : null;
+}
+export const dinero = (c) => (c === null ? "" : `L ${(c / 100).toLocaleString("en-US", { minimumFractionDigits: c % 100 ? 2 : 0 })}`);
+/** El botón dice lo que va a pasar: «Imprimir 6 hojas». */
+export const boton = (b, n, precio = "") => { const [dice, l] = b.querySelectorAll(":scope > span"); b.disabled = !n; dice.textContent = n ? `Imprimir ${n} ${n === 1 ? "hoja" : "hojas"}` : "Imprimir"; l.textContent = precio; l.hidden = !n || !precio; };
+export const veces = (f) => Math.min(99, Math.max(1, parseInt(f.elements.juegos?.value, 10) || 1));
+/** Las hojas salen hacia abajo, como de la impresora, y vuelven cuando se cierra el cuadro de imprimir. */
+export async function salen(hojas) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return () => {};
+  const a = [...hojas].slice(0, 4).map((x, i) => x.animate([{ transform: "none" }, { transform: `translateY(${innerHeight}px)` }], { duration: 420, delay: i * 70, easing: "cubic-bezier(.32, .72, 0, 1)", fill: "forwards" }));
+  await Promise.all(a.map((x) => x.finished)).catch(() => {}); return () => a.forEach((x) => x.cancel());
+}
 
 /** Lleva fotos de esta compu de una pantalla a otra sin subirlas: quedan en el navegador hasta que la otra las toma. */
 export const dejar = async (fotos) => { const c = await caches.open("trabajo"); await Promise.all(fotos.map((f, i) => c.put(`/panel/trabajo/${i}`, new Response(f)))); return fotos.length; };
@@ -208,20 +229,22 @@ export async function bajar(hojas, nombre) {
   Object.assign(document.createElement("a"), { href: u, download: nombre }).click();
   setTimeout(() => URL.revokeObjectURL(u), 60000);
 }
-export async function imprimir(hojas) {
+export async function imprimir(hojas, copias = 1, precio = "") {
   const [w, h] = hojas[0].cm, caja = document.createElement("div"), regla = new CSSStyleSheet(), raiz = document.documentElement;
   caja.className = "para-imprimir"; document.adoptedStyleSheets = [regla];
   regla.replaceSync(`@page { size: ${w}cm ${h}cm; margin: 0 } @media print { .para-imprimir img { width: ${w}cm; height: ${h - .02}cm } }`);
   await Promise.all(hojas.map((x) => { const i = Object.assign(document.createElement("img"), { alt: "", src: URL.createObjectURL(x.blob) }); caja.append(i); return i.decode(); }));
-  document.body.append(caja); raiz.classList.add("imprimiendo"); print(); impreso();
-  raiz.classList.remove("imprimiendo"); for (const i of caja.children) URL.revokeObjectURL(i.src); caja.remove(); document.adoptedStyleSheets = [];
+  const juego = [...caja.children]; for (let i = 1; i < copias; i++) caja.append(...juego.map((x) => x.cloneNode()));
+  const vuelven = await salen(document.querySelectorAll("#hojas canvas, #documentos .pagina.va canvas"));
+  document.body.append(caja); raiz.classList.add("imprimiendo"); print();
+  raiz.classList.remove("imprimiendo"); vuelven(); for (const i of juego) URL.revokeObjectURL(i.src); caja.remove(); document.adoptedStyleSheets = []; impreso(hojas.length * copias, precio);
 }
 
 
 const formulario = globalThis.document?.getElementById("armar");
 if (formulario) {
   const $ = (id) => document.getElementById(id), crear = (e, mas = {}) => Object.assign(document.createElement(e), mas), campos = formulario.elements, fotos = []; // { base, giro, original (ya girada), corte, img (lo que se imprime), copias, medida }: `medida` solo si esa foto lleva un tamaño distinto
-  let plan = null, turno = 0, manda = ""; // `manda`: qué medida escribió la persona, para no pisarla al calcular la otra
+  const tarifas = JSON.parse(formulario.dataset.tarifas || "[]"); let plan = null, turno = 0, manda = "", precio = ""; // `manda`: qué medida escribió la persona, para no pisarla al calcular la otra
   const num = (n, a, b, si) => { const v = parseFloat(String(campos[n].value).replace(",", ".")); return Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : si; };
   const poner = (n, v) => { const x = [...campos[n]].find((y) => y.value === String(v)); if (x) x.checked = true; return !!x; };
   const cuantas = () => { const v = parseInt(campos.cuantas.value, 10); return v > 0 ? Math.min(v, 500) : null; };
@@ -229,7 +252,7 @@ if (formulario) {
     const modo = campos.modo.value, total = fotos.reduce((n, f) => n + (f.copias ?? cuantas() ?? 1), 0), alto = num("alto", .5, 200, 0), ancho = num("ancho", .5, 200, 0);
     return { modo, papel: campos.papel.value, por: Math.round(num("por", 1, 100, fotos.length > 1 || cuantas() ? Math.min(total, 100) : 1)), cols: Math.round(num("cols", 1, 8, 2)), filas: Math.round(num("filas", 1, 8, 2)),
       medidas: leerMedidas(campos.medidas.value || (manda === "ancho" && ancho ? `${ancho} ancho` : alto ? `${alto} alto` : ancho ? `${ancho} ancho` : "")),
-      llenar: campos.llenar.checked, guias: campos.guias.checked, gris: campos.gris.checked, orilla: num("orilla", 0, 3, .5), espacio: num("espacio", 0, 3, .3) };
+      llenar: campos.llenar.checked, guias: campos.guias.checked, gris: campos.tinta.value === "negro", orilla: num("orilla", 0, 3, .5), espacio: num("espacio", 0, 3, .3) };
   };
 
   let tocada = null; // la foto que se está cambiando
@@ -252,11 +275,12 @@ if (formulario) {
   const total = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`, cm = (n) => +n.toFixed(1);
   /** [ancho, alto] en cm de una foto, como está quedando en la hoja. */
   const mide = (f) => { const p = plan?.hojas.flat().find((q) => fotos[q.f] === f); return p && (p.giro ? [p.h, p.w] : [p.w, p.h]); };
-  const mostrar = () => {
+  const mostrar = (pasa) => {
     const o = opciones(), mio = ++turno, hay = fotos.length > 0, lista = $("hojas"), papel = formulario.querySelector("[name=papel]:checked + span").textContent.toLowerCase();
     formulario.dataset.modo = o.modo; plan = null; $("problema").textContent = ""; campos.por.placeholder = o.por; lista.replaceChildren();
     if (hay) try { plan = acomodar(fotos.map((f) => ({ r: f.img.width / f.img.height, medida: o.modo === "medida" ? f.medida : null, fijo: f.giro !== 0, copias: f.copias ?? cuantas() ?? (o.modo === "varias" && fotos.length === 1 ? o.por : 1) })), o); } catch (e) { $("problema").textContent = e.message; }
-    for (const id of ["imprimir", "bajar"]) $(id).disabled = !plan;
+    $("bajar").disabled = !plan; precio = plan ? dinero(cobrar(tarifas, o.papel, o.gris, plan.hojas.length * veces(formulario), true)) : ""; boton($("imprimir"), plan ? plan.hojas.length * veces(formulario) : 0, precio);
+    for (const b of formulario.querySelectorAll("[data-por]")) { const si = o.modo === "varias" && +b.dataset.por === o.por; b.classList.toggle("si", si); b.setAttribute("aria-pressed", si); } lista.classList.toggle("varias", veces(formulario) > 1);
     $("resumen").textContent = !plan ? "" : o.modo === "poster" ? `Póster de ${cm(plan.final[0])} × ${cm(plan.final[1])} cm, ${total(plan.hojas.length, "hoja", "hojas")} ${papel}`
       : `${total(plan.hojas.reduce((n, q) => n + q.length, 0), "foto", "fotos")} en ${total(plan.hojas.length, "hoja", "hojas")} ${papel}`;
     if (!plan) return;
@@ -265,7 +289,7 @@ if (formulario) {
     if (o.modo === "medida" && o.medidas.length === 1 && real) for (const [n, v] of [["ancho", real[0]], ["alto", real[1]]]) if (n !== (manda || "alto")) { campos[n].value = iguales ? cm(v) : ""; campos[n].placeholder = iguales ? "" : "Según la foto"; }
     if (plan.hojas.flat().some((p) => { const i = fotos[p.f].img, w = p.giro ? p.h : p.w, h = p.giro ? p.w : p.h; return Math.min(i.width / w, i.height / h) * 2.54 < 90; })) $("problema").textContent = "Ojo: la foto es chica para ese tamaño y puede salir borrosa.";
     lista.classList.toggle("en-poster", o.modo === "poster"); lista.style.setProperty("--cols", o.cols);
-    plan.hojas.slice(0, 64).forEach((h) => { const l = crear("canvas"); l.setAttribute("role", "img"); l.setAttribute("aria-label", "Vista previa de la hoja"); lista.append(l); requestAnimationFrame(() => mio === turno && pintar(l, h, o, plan.hojas.length > 6 ? 40 : 75, true));
+    plan.hojas.slice(0, 64).forEach((h) => { const l = crear("canvas"); l.setAttribute("role", "img"); l.setAttribute("aria-label", "Vista previa de la hoja"); lista.append(l); if (pasa === true) l.animate([{ opacity: .35, transform: "scale(.985)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: "cubic-bezier(.23, 1, .32, 1)" }); requestAnimationFrame(() => mio === turno && pintar(l, h, o, plan.hojas.length > 6 ? 40 : 75, true));
       l.addEventListener("click", (e) => { // qué foto tocó
         const r = l.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * plan.w, y = (e.clientY - r.top) / r.height * plan.h, q = h.find((p) => { const [a, b, w, z] = p.ventana || [p.x, p.y, p.w, p.h]; return x >= a && x <= a + w && y >= b && y <= b + z; });
         e.stopPropagation(); if (!q) return cerrarMenu();
@@ -337,9 +361,9 @@ if (formulario) {
     for (const h of plan.hojas) { pintar(l, h, o, 300); r.push({ cm: [plan.w, plan.h], px: [l.width, l.height], blob: await new Promise((ok) => l.toBlob(ok, "image/jpeg", .93)) }); }
     return r;
   };
-  const ocupado = (b, hacer) => async () => { if (!plan || b.disabled) return; const antes = [...b.childNodes]; b.disabled = true; b.textContent = "Un momento…"; try { await hacer(); } catch { $("problema").textContent = "No se pudo. Probá con menos hojas."; } b.replaceChildren(...antes); b.disabled = !plan; };
+  const ocupado = (b, hacer) => async () => { if (!plan || b.disabled) return; const antes = [...b.childNodes]; b.disabled = true; b.textContent = "Un momento…"; try { await hacer(); } catch { $("problema").textContent = "No se pudo. Probá con menos hojas."; } b.replaceChildren(...antes); mostrar(); };
   $("bajar").addEventListener("click", ocupado($("bajar"), async () => bajar(await fabricar(), "hoja-para-imprimir.pdf")));
-  $("imprimir").addEventListener("click", ocupado($("imprimir"), async () => imprimir(await fabricar())));
+  $("imprimir").addEventListener("click", ocupado($("imprimir"), async () => imprimir(await fabricar(), veces(formulario), precio)));
 
   $("archivos").addEventListener("change", (e) => { agregar([...e.target.files]); e.target.value = ""; });
   document.addEventListener("paste", (e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); agregar(f); } });
@@ -347,6 +371,7 @@ if (formulario) {
   addEventListener("dragover", (e) => { e.preventDefault(); soltar.classList.add("encima"); }); addEventListener("dragleave", () => soltar.classList.remove("encima"));
   addEventListener("drop", (e) => { e.preventDefault(); soltar.classList.remove("encima"); agregar([...(e.dataTransfer?.files || [])]); });
   formulario.addEventListener("submit", (e) => e.preventDefault());
+  formulario.querySelector(".tira-por").addEventListener("click", (e) => { const b = e.target.closest("[data-por]"); if (!b) return; poner("modo", "varias"); campos.por.value = b.dataset.por; mostrar(true); });
   formulario.addEventListener("input", (e) => {
     const n = e.target.name; if (!n) return;
     if (n === "alto" || n === "ancho") { manda = n; campos.medidas.value = ""; for (const f of fotos) f.medida = null; if (!campos[n].value) manda = campos.alto.value = campos.ancho.value = ""; }
@@ -358,7 +383,7 @@ if (formulario) {
   const trae = new URLSearchParams(location.hash.slice(1)), r = entender(trae.get("dicho") || "");
   if (r.poster) { poner("modo", "poster"); [campos.cols.value, campos.filas.value] = r.poster; } else if (r.medidas) { poner("modo", "medida"); campos.medidas.value = r.medidas; } else if (r.por) campos.por.value = r.por;
   const n = +trae.get("cada") || (r.total ?? (r.por || r.medidas ? r.copias : null)); if (n) campos.cuantas.value = n;
-  if (r.papel) poner("papel", r.papel); campos.gris.checked = r.color === "Blanco y negro";
+  if (r.papel) poner("papel", r.papel); if (r.color === "Blanco y negro") poner("tinta", "negro");
   if (campos.medidas.value && leerMedidas(campos.medidas.value).length === 1) { const [m] = leerMedidas(campos.medidas.value); if (m.alto || m.ancho) { manda = m.alto ? "alto" : "ancho"; campos[manda].value = m.alto || m.ancho; campos.medidas.value = ""; } }
   mostrar(); traer(trae).then((b) => b.length && agregar(b));
 }

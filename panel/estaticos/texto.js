@@ -1,5 +1,5 @@
 // Documento: se va armando con lo que haya. La foto a un lado y la hoja ya armada al otro. Se corrige ahí mismo o se le pide el cambio con palabras; lo que se imprime es lo que quedó.
-const f = document.getElementById("texto"), $ = (id) => document.getElementById(id), papel = $("papel"), campos = f.elements, { PAPEL, impreso, ocupar, traer } = await import(f.dataset.hoja), { VA, CEDULA, comoVa, hojasDe, jpeg } = await import(f.dataset.armado);
+const f = document.getElementById("texto"), $ = (id) => document.getElementById(id), papel = $("papel"), campos = f.elements, { PAPEL, boton: dice, impreso, ocupar, salen, traer } = await import(f.dataset.hoja), { VA, CEDULA, comoVa, hojasDe, jpeg } = await import(f.dataset.armado);
 const decir = (t) => { $("problema").textContent = t || ""; }, el = (e, clase = "") => Object.assign(document.createElement(e), { className: clase });
 const BASICO = JSON.parse(f.dataset.basico); let como = { ...BASICO };
 
@@ -44,13 +44,19 @@ const lleno = () => !!papel.textContent.trim(), piezas = [], hojas = () => hojas
 // -- el estilo: se ve igual que como sale impreso --
 const medida = () => { const m = PAPEL[como.papel]; return como.acostada ? [m[1], m[0]] : m; };
 const vestir = (x) => { const [, h] = medida(); x.classList.toggle("con-bandas", como.bandas); x.classList.toggle("subrayado", como.subrayado); for (const [k, v] of [["alto", `${h - 2 * como.margen - .1}cm`], ["letra", `"${como.letra}", Arial, sans-serif`], ["tam", `${como.tamano}pt`], ["titulo", `${como.titulo}pt`], ["inter", como.interlineado], ["tinta", como.color]]) x.style.setProperty(`--d-${k}`, v); };
+let son = 0; // cuántas hojas van
 const ajustar = () => {
-  if (!$("mesa-papel").clientWidth) return; const [w, h] = medida(); vestir(papel); papel.style.zoom = 1; Object.assign(papel.style, { width: `${w}cm`, minHeight: `${h}cm`, padding: `${como.margen}cm` });
-  papel.style.zoom = Math.min(1, $("mesa-papel").clientWidth / papel.offsetWidth);
-  const r = papel.getBoundingClientRect(), y = (x, lado) => (x.getBoundingClientRect()[lado] - r.top) / r.width * w; let n = 0, desde = como.margen; // cada «otra hoja» empieza a contar de nuevo
-  for (const x of [...papel.querySelectorAll(".otra-hoja"), papel.lastElementChild]) if (x) { const corte = x.classList.contains("otra-hoja"); n += Math.max(1, Math.ceil((y(x, corte ? "top" : "bottom") - desde) / (h - 2 * como.margen) - .02)); desde = y(x, "bottom"); }
-  const son = (lleno() ? n || 1 : 0) + hojas().length; $("cuantas").textContent = son ? `${son} ${son === 1 ? "hoja" : "hojas"} ${{ a4: "A4" }[como.papel] || como.papel}` : "";
-  for (const x of $("sumadas").children) { vestir(x); x.style.zoom = papel.style.zoom === "1" || papel.hidden ? Math.min(1, $("mesa-papel").clientWidth / (w * 37.8 + 32)) : papel.style.zoom; Object.assign(x.style, { width: `${w}cm`, height: `${h}cm`, padding: `${como.margen}cm` }); } campos.letra.value = como.letra; campos.papel.value = como.papel;
+  const mesa = $("mesa-papel"), hueco = mesa.clientWidth - parseFloat(getComputedStyle(mesa).paddingLeft) - parseFloat(getComputedStyle(mesa).paddingRight); if (!mesa.clientWidth) return; const [w, h] = medida(); vestir(papel); papel.style.zoom = 1; Object.assign(papel.style, { width: `${w}cm`, minHeight: `${h}cm`, padding: `${como.margen}cm` });
+  papel.style.zoom = Math.min(1, hueco / papel.offsetWidth);
+  // cuántas hojas salen: un renglón que no cabe pasa entero a la siguiente, como al imprimir
+  const r = papel.getBoundingClientRect(), y = (x, lado) => (x.getBoundingClientRect()[lado] - r.top) / r.width * w, util = h - 2 * como.margen, renglon = como.tamano * como.interlineado / 72 * 2.54; let n = 1, desde = como.margen, nueva = false;
+  for (const x of papel.children) {
+    const arriba = y(x, "top"), abajo = y(x, "bottom"); if (x.classList.contains("otra-hoja")) { nueva = true; continue; } if (nueva) { n++; desde = arriba; nueva = false; }
+    while (abajo - desde > util + .03) { const caben = Math.floor((desde + util - arriba) / renglon); desde = abajo - arriba > renglon * 1.9 && caben > 1 ? arriba + caben * renglon : arriba > desde + .01 ? arriba : desde + util; n++; }
+    if (x.classList.contains("portada")) nueva = true;
+  }
+  son = (lleno() ? n : 0) + hojas().length; dice($("imprimir"), son);
+  for (const x of $("sumadas").children) { vestir(x); x.style.zoom = papel.style.zoom === "1" || papel.hidden ? Math.min(1, hueco / (w * 37.8)) : papel.style.zoom; Object.assign(x.style, { width: `${w}cm`, height: `${h}cm`, padding: `${como.margen}cm` }); } campos.letra.value = como.letra; campos.papel.value = como.papel;
 };
 new ResizeObserver(ajustar).observe($("mesa-papel"));
 
@@ -101,18 +107,22 @@ const alistar = async (x) => {
 const boton = (t, dice, hacer, no = false) => { const b = Object.assign(el("button"), { type: "button", textContent: t, title: dice, disabled: no }); b.setAttribute("aria-label", dice); b.addEventListener("click", hacer); return b; };
 const cabe = (x, h) => { const [w, a] = medida(), W = w - 2 * como.margen, H = a - 2 * como.margen - .6; return h.cedula ? Math.min(W, CEDULA[ancho] * Math.min(1, x.forma)) : Math.min(W, H * x.forma); }; // en cm; una tarjeta parada mide igual, pero de alto
 const hojaSumada = (h) => { const d = el("div", "hoja-sumada"); d.append(...h.piezas.filter((x) => x.lista).map((x) => { const i = Object.assign(new Image(), { src: x.dir, alt: VA[x.va] }); i.style.width = `${cabe(x, h)}cm`; return i; })); return d; };
+const CORTO = { leer: "Texto", cedula: "Cédula", hoja: "Hoja", entera: "Entera", retrato: "Carnet" }, deQue = (x) => (x.dir && x.va !== "leer" ? x.dir : x.dirOriginal ||= direccion(x.archivo));
+// al tocar una foto de la izquierda: se ve en grande y se dice cómo va
+const menu = Object.assign(el("div", "menu-pieza"), { popover: "auto" }); document.body.append(menu);
+const abrirPieza = (x, n, b) => {
+  const mover = (a) => { menu.hidePopover(); piezas.splice(a, 0, ...piezas.splice(n, 1)); mostrar(); guardar(); }, y = (hacer) => () => { menu.hidePopover(); hacer(); }, vas = el("div", "vas"), pie = el("div", "pie-menu");
+  vas.append(...Object.entries(VA).map(([v, t]) => { const o = boton(t, t, y(() => v !== x.va && cambiarVa(x, v))); if (v === x.va) { o.className = "si"; o.setAttribute("aria-current", "true"); } return o; }));
+  pie.append(...[n > 0 && boton("← Antes", "Poner antes", () => mover(n - 1)), n < piezas.length - 1 && boton("Después →", "Poner después", () => mover(n + 1)), x.va !== "leer" && boton("Girar", "Girar", y(() => girar(x))), boton("Quitar", "Quitar", y(() => quitar(x)))].filter(Boolean));
+  menu.replaceChildren(Object.assign(new Image(), { src: deQue(x), alt: "La foto" }), vas, pie); menu.showPopover(); const r = b.getBoundingClientRect(); Object.assign(menu.style, { left: `${r.right + 8}px`, top: `${Math.max(8, Math.min(r.top, innerHeight - menu.offsetHeight - 8))}px` });
+};
 const mostrar = () => {
   const cara = piezas.find((x) => x.va === "retrato" && x.lista); papel.querySelector("img.retrato")?.remove();
   if (cara && lleno()) { const i = Object.assign(new Image(), { src: cara.dir, alt: "Foto de la persona", className: "retrato" }), p = papel.querySelector(".portada"); if (p) p.after(i); else papel.prepend(i); }
   papel.hidden = !lleno() && hojas().length > 0; $("sumadas").replaceChildren(...hojas().map((h) => { const d = hojaSumada(h); d.classList.add("papel"); return d; }));
   f.classList.toggle("sin-leer", !fotos().length); f.classList.toggle("sin-texto", !lleno() && hojas().length > 0); $("modos").hidden = !fotos().length; $("ancho-cedula").hidden = !piezas.some((x) => x.va === "cedula"); for (const r of campos.ancho) r.checked = r.value === ancho;
-  $("fotos").replaceChildren(...fotos().map((x) => Object.assign(new Image(), { alt: "La foto que se está copiando", src: x.dirOriginal ||= direccion(x.archivo) })));
   $("piezas").replaceChildren(...piezas.map((x, n) => {
-    const c = el("li"), s = el("select"), mover = (a) => { piezas.splice(a, 0, ...piezas.splice(n, 1)); mostrar(); guardar(); }; s.setAttribute("aria-label", "Cómo va esta foto");
-    s.append(...Object.entries(VA).map(([value, textContent]) => Object.assign(el("option"), { value, textContent, selected: value === x.va })));
-    s.addEventListener("change", () => cambiarVa(x, s.value)); const m = el("div", "mueve");
-    m.append(boton("←", "Poner antes", () => mover(n - 1), !n), boton("→", "Poner después", () => mover(n + 1), n === piezas.length - 1), boton("↻", "Girar", () => girar(x), x.va === "leer"), boton("✕", "Quitar", () => quitar(x)));
-    c.append(Object.assign(new Image(), { src: x.dir && x.va !== "leer" ? x.dir : x.dirOriginal ||= direccion(x.archivo), alt: "" }), s, m); return c;
+    const c = el("li"), b = Object.assign(el("button", "pz"), { type: "button", title: "Cómo va esta foto" }), m = el("span", "mi"); m.append(Object.assign(new Image(), { src: deQue(x), alt: "" })); b.append(m, CORTO[x.va]); b.addEventListener("click", () => abrirPieza(x, n, b)); c.append(b); return c;
   }));
   ajustar();
 };
@@ -165,7 +175,7 @@ $("imprimir").addEventListener("click", async () => {
   if (!hay()) return decir("Todavía no hay nada escrito.");
   const x = el("div", "para-imprimir texto-impreso"), [w, h] = medida(), regla = new CSSStyleSheet(); regla.replaceSync(`@page { size: ${w}cm ${h}cm; margin: ${como.margen}cm }`);
   vestir(x); if (lleno()) x.append(...[...papel.childNodes].map((n) => n.cloneNode(true))); x.append(...hojas().map(hojaSumada)); await Promise.all([...x.querySelectorAll("img")].map((i) => i.decode().catch(() => 0)));
-  document.adoptedStyleSheets = [regla]; document.body.append(x); document.documentElement.classList.add("imprimiendo"); print(); impreso(); document.documentElement.classList.remove("imprimiendo"); x.remove(); document.adoptedStyleSheets = [];
+  document.adoptedStyleSheets = [regla]; const vuelven = await salen(document.querySelectorAll("#mesa-papel .papel:not([hidden])")); document.documentElement.classList.add("imprimiendo"); document.body.append(x); print(); vuelven(); impreso(son); document.documentElement.classList.remove("imprimiendo"); x.remove(); document.adoptedStyleSheets = [];
 });
 
 const deUrls = async (urls) => (await Promise.all(urls.map(async (url) => ({ url, archivo: (await traer(new URLSearchParams([["foto", url]])))[0] })))).filter((x) => x.archivo);

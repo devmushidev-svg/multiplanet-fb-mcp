@@ -536,7 +536,7 @@ def test_lee_la_conversacion_reciente_y_no_vuelve_a_preguntar(web, vivos, monkey
         assert r.json()["pedido"]["accion"] == "imprimir"
     assert len(veces) == 1  # nada nuevo: contesta lo guardado
     html = web.get(f"/panel/chats/{id}").text
-    assert "Solo imprimir" in html and "data-lee=" in html and "<b>de</b>" not in html
+    assert 'data-ir="hoja"' in html and "data-lee=" in html and "<b>de</b>" not in html
     vivos.recibir(recien("c9", hace=1, de="50400000001", type="text", text={"body": "mejor 6"}))
     web.enviar(f"/panel/chats/{id}/leer")
     assert len(veces) == 2 and "mejor 6" in veces[1]

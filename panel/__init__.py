@@ -87,7 +87,7 @@ def activar(mcp, *, usuario: str, clave_hash: str, carpeta: Path, tz: ZoneInfo, 
         # Los pedidos no tocan Facebook. Publicar de verdad se enciende aparte y a propósito.
         _log.warning("Panel: solo pedidos. Para publicar en Facebook desde el panel: PANEL_PUBLICAR=1.")
         sitio = web.Sitio(mcp, acceso, Marco(tz, pedidos.reloj, False, lambda: {"chats": len(chats.sin_responder())}), cookie_segura, enlace)
-        ver_chats = VistasChats(chats, sitio.vista, False, ia.lista, pedidos.respuestas)
+        ver_chats = VistasChats(chats, sitio.vista, False, ia.lista, pedidos.respuestas, pedidos.tarifas)
         web_pedidos.registrar(sitio, pedidos, ver_chats)
         web_mostrador.registrar(sitio, pedidos, ia, chats, paso)
         web_chats.registrar(sitio, chats, escucha, ver_chats, ia)
@@ -105,7 +105,7 @@ def activar(mcp, *, usuario: str, clave_hash: str, carpeta: Path, tz: ZoneInfo, 
         return {"publicaciones": almacen.conteos().get("pendiente", 0), "chats": len(chats.sin_responder())}
 
     sitio = web.Sitio(mcp, acceso, Marco(tz, almacen.reloj, True, avisos, simulado), cookie_segura, enlace)
-    ver_chats = VistasChats(chats, sitio.vista, True, ia.lista, pedidos.respuestas)
+    ver_chats = VistasChats(chats, sitio.vista, True, ia.lista, pedidos.respuestas, pedidos.tarifas)
     web_publicaciones.registrar(sitio, almacen, publicador, cola, pedidos, parse_fecha, enlace, medidor, ver_chats)
     web_pedidos.registrar(sitio, pedidos, ver_chats)
     web_mostrador.registrar(sitio, pedidos, ia, chats, paso)

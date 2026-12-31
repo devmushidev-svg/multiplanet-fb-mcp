@@ -10,6 +10,7 @@ from .cola import NOMBRE_TIPO, OPCIONALES, ROLES, Cola, se_puede_reintentar
 from .cola import nombre as nombre_agente
 from .datos import CORREGIBLES, DIAS_LARGOS, ESTADOS, MAX_TEXTO, MESES, PAGINAS, Almacen, desde_iso, hora_12
 from .html import Html, h
+from .ia import saludar
 from .marco import DIAS, Marco, csrf, dibujo, icono, nota, oculto, vacio
 from .pedidos import Pedidos
 from .precios import mostrar
@@ -96,58 +97,66 @@ class Vistas:
     def oficina(self) -> dict:
         return oficina.estado(self.a, self.cola, self.p)
 
-    def _por_aprobar(self, ids: list[int]) -> Html:
+    def _por_aprobar(self, ids: list[int]) -> Html | None:
         """La decisión que solo puede tomar el dueño."""
         fotos = [self.foto(b["fotos"][0]) for b in self.a.listar(("pendiente",)) if b["fotos"]][:3]
-        return h("section", h("h2", "Publicaciones por aprobar", h("small", len(ids))),
-                 [fotos and h("div", fotos, class_="muestras"), h("a", "Revisar", href="/panel/revisar", class_="boton")] if ids else
-                 h("p", "Todo revisado. ", self._proxima(), class_="tenue"), class_="espera")
+        return h("section", h("h2", "Por aprobar", h("small", len(ids))), h("a", fotos and h("div", fotos, class_="muestras"), h("span", "Revisar las publicaciones"),
+                                                                           href="/panel/revisar", class_="por-aprobar")) if ids else None
+
+    def _dia(self, pedidos: list[dict], ahora: datetime) -> Html | None:
+        """El día en una línea: qué se entrega y a qué hora. Cada columna son 15 minutos; la hoja de estilos pone cada cosa en su lugar."""
+        con_hora = [p for p in pedidos if p["hora"] and p["dia"] == ahora.date().isoformat()]
+        if not con_hora:
+            return None
+        empieza, ancho = max(7, min(ahora.hour - 2, 11)), 5
+        en = max(0, min((ahora.hour - empieza) * 4 + ahora.minute // 15, 36))
+        libres, puestos = [], []
+        for p in con_hora:
+            horas, minutos = map(int, p["hora"].split(":"))
+            columna = max(0, min((horas - empieza) * 4 + minutos // 15, 36 - ancho))
+            fila = next((i for i, hasta in enumerate(libres) if hasta <= columna), len(libres))
+            if fila == 3:  # lo que no cabe está en la lista de abajo
+                continue
+            if fila == len(libres):
+                libres.append(0)
+            libres[fila] = columna + ancho
+            puestos.append((p, columna, fila))
+        return h("div", h("div",
+                          h("div", class_=f"ya-paso n{en}"), (h("span", hora_12(f"{empieza + i:02d}:00"), class_=f"hora q{i * 4}") for i in range(9) if not -1 <= i * 4 - en <= 2 or i * 4 == en == 0),
+                          (h("a", self.boletos.muestra(p), h("b", p["cliente"]), h("small", self.boletos._tarde(p) if p["cuando"] == "atrasado" else self.boletos._corto(p)),
+                             href=f"/panel/pedidos/{p['id']}", class_=f"cita q{c} f{f}" + (" tarde" if p["cuando"] == "atrasado" else "")) for p, c, f in puestos),
+                          h("div", h("span", hora_12(f"{ahora:%H:%M}").split(" ")[0]), class_=f"ahora n{en}"), class_=f"rejilla de{max(len(libres), 1)}"),
+                 class_="dia-linea", tabindex="0", role="region", aria_label="Entregas de hoy por hora")
+
+    def _sigue(self, sesion, p: dict) -> Html:
+        return h("div", h("a", self.boletos.muestra(p), h("b", p["cliente"]), h("span", self.boletos._corto(p)), href=f"/panel/pedidos/{p['id']}"),
+                 self.boletos.para(p), self.boletos.paso(sesion, p, "hoy"), class_="sigue")
 
     def hoy(self, sesion, aviso=None) -> Html:
-        """A la izquierda lo que hay que entregar; a la derecha quién espera, qué hay que aprobar, qué salió mal y qué sale hoy."""
+        """El día en una línea, lo que sigue por hacer y, a la derecha, quién espera, qué hay que aprobar y qué salió mal."""
         malos, pedidos = self.a.listar(("fallido", "desconocido")), self.p.abiertos()
         atrasados, de_hoy = (sum(p["cuando"] == c for p in pedidos) for c in ("atrasado", "hoy"))
         ahora = self.a.reloj().astimezone(self.a.tz)
         medianoche = ahora.replace(hour=0, minute=0, second=0, microsecond=0)
-        sale = [b for b in self.a.calendario(medianoche, medianoche + timedelta(days=1)) if b["estado"] in
-                ("aprobado", "publicando", "publicado")]
-        tareas, esperan = self.cola.tareas(), self.chats.cuantos_esperan() if self.chats else 0
-        urgente = ", ".join(filter(None, (atrasados and f"{atrasados} {'atrasado' if atrasados == 1 else 'atrasados'}",
-                                          de_hoy and f"{de_hoy} para hoy")))
-        titulo = ", ".join(filter(None, (
-            pedidos and f"{len(pedidos)} {'pedido' if len(pedidos) == 1 else 'pedidos'} por entregar",
-            esperan and f"{esperan} {'cliente espera' if esperan == 1 else 'clientes esperan'} respuesta"))) or "Todo al día"
+        sale = [b for b in self.a.calendario(medianoche, medianoche + timedelta(days=1)) if b["estado"] in ("aprobado", "publicando", "publicado")]
+        esperan = self.chats.cuantos_esperan() if self.chats else 0
+        dice = ". ".join(filter(None, (
+            f"{DIAS_LARGOS[ahora.weekday()].capitalize()} {ahora.day} de {MESES[ahora.month - 1]}",
+            (de_hoy or atrasados) and " y ".join(filter(None, (
+                de_hoy and f"{'Queda' if de_hoy == 1 else 'Quedan'} {de_hoy} {'entrega' if de_hoy == 1 else 'entregas'}",
+                atrasados and f"{'hay' if de_hoy else 'Hay'} {atrasados} {'atrasado' if atrasados == 1 else 'atrasados'}"))),
+            esperan and f"{esperan} {'cliente espera' if esperan == 1 else 'clientes esperan'} respuesta"))) + "."
         return self.pagina(
-            "hoy", titulo, h("div", h("div", h(
-                "section", h("h2", h("a", "Para entregar", href="/panel/pedidos"), urgente and h("small", urgente)),
-                h("div", map(self.boletos.boleto, pedidos[:9]), class_="boletos") if pedidos else
+            "hoy", f"{saludar(ahora.hour)}, {sesion['usuario'].capitalize()}", self._dia(pedidos, ahora), h("div", h("div", h(
+                "section", h("h2", "Lo que sigue", h("small", len(pedidos) or None)),
+                h("div", (self._sigue(sesion, p) for p in pedidos[:8]), class_="siguen") if pedidos else
                 h("p", "No hay pedidos pendientes.", class_="tenue"),
-                len(pedidos) > 9 and h("a", f"Ver los {len(pedidos)}", href="/panel/pedidos", class_="boton")), class_="col"), h(
+                len(pedidos) > 8 and h("a", f"Ver los {len(pedidos)}", href="/panel/pedidos", class_="boton")), class_="col"), h(
                 "div", self.chats and self.chats.esperando(), self._por_aprobar(self.a.por_revisar()),
-                malos and h("section", h("h2", "Esto no salió bien", h("small", len(malos))),
-                            h("div", map(self.tarjeta, malos), class_="lista")),
-                sale and h("section", h("h2", "Hoy en Facebook"), h("div", map(self.tarjeta, sale), class_="lista")),
-                h("section", h("h2", "Los agentes hoy"), self._resumen_agentes(tareas), tareas and h(
-                    "details", h("summary", "Ver paso por paso"), self._tareas(sesion, tareas), class_="mas")), class_="col"),
+                malos and h("section", h("h2", "Esto no salió bien", h("small", len(malos))), h("div", map(self.tarjeta, malos), class_="lista")),
+                sale and h("section", h("h2", "Hoy en Facebook"), h("div", map(self.tarjeta, sale), class_="lista")), class_="col"),
                 class_="columnas"),
-            sesion=sesion, aviso=aviso, clase="hoy",
-            junto=[h("p", f"{DIAS_LARGOS[ahora.weekday()].capitalize()} {ahora.day} de {MESES[ahora.month - 1]}"),
-                   h("a", icono("mas"), "Anotar pedido", href="/panel/pedidos/nuevo", class_="boton principal anotar")])
-
-    def _proxima(self) -> str:
-        ahora = self.a.reloj()
-        sigue = [b for b in self.a.calendario(ahora, ahora + timedelta(days=30)) if b["estado"] == "aprobado"]
-        return f"Lo próximo sale {self.fecha(sigue[0]['cuando'])}" if sigue else "Tampoco hay nada aprobado para después."
-
-    def _resumen_agentes(self, tareas: list[dict]) -> Html:
-        if not tareas:
-            return h("p", "Hoy no han trabajado. " if self.cola.encendida() else "El trabajo diario está apagado. ",
-                     h("a", "Ver agentes", href="/panel/agentes"), class_="tenue")
-        hechas, malas = (sum(t["estado"] == e for t in tareas) for e in ("hecha", "fallida"))
-        faltan = sum(t["estado"] in ("lista", "reservada") for t in tareas)
-        partes = [f"{hechas} {'paso hecho' if hechas == 1 else 'pasos hechos'}", faltan and f"{faltan} en marcha",
-                  malas and f"{malas} {'falló' if malas == 1 else 'fallaron'}"]
-        return h("p", ", ".join(p for p in partes if p) + ".", class_="malo" if malas else "tenue")
+            sesion=sesion, aviso=aviso, clase="hoy", junto=h("p", dice))
 
     # -- Agentes ---------------------------------------------------------------------------
 
@@ -323,7 +332,7 @@ class Vistas:
             cabeza=h("div", h("div", not revisando and h("a", icono("atras"), "Volver", href="/panel/borradores", class_="volver"),
                              puesto, class_="sobre"), h("h1", self.titulo(b), class_="oculto"),
                     h("div", medios or h("div", dibujo("publicaciones"), h("p", "Sin foto"), class_="sin-medios"),
-                      h("div", self.estado(estado), b["video"] and h("span", "Video", class_="et"), self.ejemplo(b), class_="marcas"),
+                      h("div", self.estado(estado), b["video"] and h("span", "Video", class_="et"), self.ejemplo(b), self.m.prueba(), class_="marcas"),
                       class_="escenario" + (" con-video" if b["video"] else "")), class_="cabecera"),
             barra=self._acciones(sesion, b, revisando),
             refrescar=estado == "publicando")

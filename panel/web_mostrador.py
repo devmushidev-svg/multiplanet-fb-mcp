@@ -42,7 +42,7 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ia: IA, chats: Chats | None = None
 
     @ruta("/panel/mostrador", ["GET"], equipo=True)
     async def mostrador(request, sesion):
-        return pagina(ver.tablero(sesion, aviso_de(request)))
+        return pagina(ver.ver.lista(sesion, aviso=aviso_de(request), seccion="mostrador"))
 
     @ruta("/panel/trabajo", ["GET"], equipo=True)
     async def trabajo(request, sesion):

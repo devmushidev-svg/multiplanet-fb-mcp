@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import json
 import re
-
 from datetime import timedelta
 from urllib.parse import urlencode
 
@@ -32,8 +32,8 @@ def saludo(hora: int) -> str:
 
 
 class VistasChats:
-    def __init__(self, chats: Chats, marco: Marco, con_agente: bool, lee_ia=lambda: False, respuestas=lambda: []):
-        self.c, self.m, self.con_agente, self.lee_ia, self.respuestas = chats, marco, con_agente, lee_ia, respuestas
+    def __init__(self, chats: Chats, marco: Marco, con_agente: bool, lee_ia=lambda: False, respuestas=lambda: [], tarifas=lambda: []):
+        self.c, self.m, self.con_agente, self.lee_ia, self.respuestas, self.tarifas = chats, marco, con_agente, lee_ia, respuestas, tarifas
 
     # -- piezas ----------------------------------------------------------------------------
 
@@ -104,12 +104,12 @@ class VistasChats:
     def _buzon(self, sesion, q: str = "", elegido: int | None = None, ver: str = "", n: int = 60) -> Html:
         """La lista de la izquierda, como en WhatsApp: lo último primero y cuántos mensajes hay sin contestar."""
         faltan = len(self.c.sin_responder())
-        return h("div", h("h1", "Chats"), self.m.partes("chats", sesion),
-                 h("form", h("input", type="search", name="q", value=q, placeholder="Nombre, teléfono o texto", aria_label="Buscar en los chats"),
-                   h("button", icono("buscar"), aria_label="Buscar"), method="get", action="/panel/chats", class_="buscador", role="search"),
+        return h("div", h("div", h("h1", "Chats"), sesion["dueno"] and h("a", icono("ajustes"), href="/panel/chats/conexion", title="Conexión de WhatsApp", aria_label="Conexión de WhatsApp"), class_="cima"),
+                 h("form", h("button", icono("buscar"), aria_label="Buscar"),
+                   h("input", type="search", name="q", value=q, placeholder="Nombre, teléfono o texto", aria_label="Buscar en los chats"), method="get", action="/panel/chats", class_="buscador", role="search"),
                  h("p", f"Con «{q}». ", h("a", "Ver todos", href="/panel/chats"), class_="tenue") if q else
                  h("nav", (h("a", n, k == "sin" and faltan > 0 and h("b", faltan), href="/panel/chats" + (f"?ver={k}" if k else ""), aria_current="true" if k == ver else None)
-                           for k, n in (("", "Todos"), ("sin", "Sin contestar"), ("completos", "Completados"))), class_="cuales", aria_label="Qué chats ver"),
+                           for k, n in (("", "Todos"), ("sin", "Sin contestar"), ("completos", "Listos"))), class_="cuales", aria_label="Qué chats ver"),
                  self.filas(ver, elegido, q, n), class_="buzon", data_lista=None if q else ver, data_elegido=elegido, data_n=n)
 
     def lista(self, sesion, q: str = "", aviso=None, ver: str = "", n: int = 60) -> Html:
@@ -124,9 +124,9 @@ class VistasChats:
                       "Al conectarla, aquí vas a ver quién espera respuesta, lo que pide cada cliente y sus fotos."),
                     sesion["dueno"] and h("a", "Ver la conexión" if conectado else "Conectar WhatsApp", href="/panel/chats/conexion", class_="boton principal"),
                     dibujo="chats"), sesion=sesion, aviso=aviso)
-        primeros = None if q or ver == "completos" else self.c.sin_responder() or recientes
-        primero = self.c.chat(primeros[0]["id"]) if primeros else None
-        return self.m.pagina(  # en la compu se ve de una vez el que más espera; en el celular, solo la lista
+        primeros = None if q or ver == "completos" else self.c.sin_responder() if ver == "sin" else recientes
+        primero = self.c.chat((primeros[-1] if ver == "sin" else primeros[0])["id"]) if primeros else None
+        return self.m.pagina(  # en la compu se abre de una vez el primero; en el celular, solo la lista
             "chats", "Chats", self._buzon(sesion, q, primero and primero["id"], ver, n),
             self._conversacion(sesion, primero) if primero else h("div", vacio("Elegí un chat de la lista." if recientes or q or ver else "Todo al día.", dibujo="chats"), class_="conversa"),
             primero and self._al_lado(sesion, primero), sesion=sesion, aviso=aviso, clase="mesa", entera=True, guiones=("trabajo.js", "conversa.js", "papeles.js"))
@@ -209,17 +209,17 @@ class VistasChats:
                        h("textarea", name="texto", rows=1, maxlength=4096, placeholder="Escribí aquí", aria_label="Tu respuesta"), class_="escribir"),
                      h("button", icono("publicar"), h("span", "Enviar"), class_="principal"), h("p", class_="malo", role="alert"), id="contestar", data_wa=c["telefono"] and f"https://wa.me/{c['telefono']}" or None, data_ruta=f"/panel/chats/{c['id']}")
         return [self.c.puede_mandar(c["linea"]) and c["mensajes"] and h("small", "Escribió hace más de 24 horas. A esta altura, WhatsApp solo deja contestar desde su app."),
-                c["telefono"] and h("a", "Abrir en WhatsApp", href=f"https://wa.me/{c['telefono']}", target="_blank", rel="noopener noreferrer", class_="boton principal")]
+                c["telefono"] and h("a", "Abrir en WhatsApp", href=f"https://wa.me/{c['telefono']}", target="_blank", rel="noopener noreferrer", class_="boton")]
 
     def _conversacion(self, sesion, c: dict) -> Html:
         datos = " · ".join(filter(None, (mostrar_telefono(c["telefono"]) if c["nombre"] else "", self._linea(c))))
         return h("div",
                  h("header", h("a", icono("atras"), "Chats", href="/panel/chats", class_="volver"), self._cara(c), h("div", h("h2", c["titulo"]), datos and h("p", datos)),
                    h("form", csrf(sesion), oculto(que="abrir" if c["completo"] else "completar"),
-                     h("button", not c["completo"] and icono("palomita"), "Volver a abrir" if c["completo"] else "Marcar chat como completo"), method="post",
+                     h("button", not c["completo"] and icono("palomita"), "Volver a abrir" if c["completo"] else "Completar", title=None if c["completo"] else "Marcar chat como completo"), method="post",
                      action=f"/panel/chats/{c['id']}", data_una_vez=True, id="abrir" if c["completo"] else "completar")),
                  h("div", self.burbujas(c), class_="rollo", tabindex="0", role="region", aria_label="Mensajes"),
-                 h("footer", self._contestar(sesion, c), h("a", "Lo que pidió", href="#trabajo", class_="boton solo-celular")), class_="conversa")
+                 h("footer", self._contestar(sesion, c), h("a", "Ver el trabajo", href="#trabajo", class_="boton ver-trabajo")), class_="conversa", id="chat")
 
     @staticmethod
     def que_son(c: dict, t: dict) -> dict[str, str]:
@@ -244,18 +244,19 @@ class VistasChats:
 
     def visor(self, sesion, docs: list[tuple[int, str]], al_lado: bool = False) -> Html:
         """Las páginas de uno o varios PDF, para verlas e imprimirlas. Todo pasa en el navegador (visor.js)."""
-        def elegir(nombre, opciones, elegida):
-            return h("div", (h("label", h("input", type="radio", name=nombre, value=v, checked=v == elegida), h("span", n)) for v, n in opciones), class_="junto")
+        t = vistas_trabajo
         return self.m.pagina(
-            "visor", "Documentos", h("noscript", h("p", "Esta pantalla necesita JavaScript.")), h(
-                "form", (h("i", hidden=True, data_doc=id, data_nombre=n) for id, n in docs),
-                h("div", elegir("papel", (("carta", "Carta"), ("a4", "A4"), ("oficio", "Oficio"), ("legal", "Legal"), ("tabloide", "Tabloide")), "carta"),
-                  elegir("por", (("1", "1 por hoja"), ("2", "2"), ("4", "4")), "1"), h("label", h("input", type="checkbox", name="gris"), "Blanco y negro", class_="opcion"),
-                  h("button", icono("impresion"), h("span", "Imprimir"), type="button", id="imprimir", class_="principal", disabled=True), class_="mando"),
-                h("p", h("b", id="resumen", role="status"), h("small", "Quitale la marca a la página que no va."), class_="bajo-hoja"), h("p", id="problema", class_="malo", role="alert"),
-                h("div", h("span", class_="gira"), h("b"), h("small"), id="ocupado", class_="ocupado", role="status", hidden=True), h("div", id="documentos"),
-                id="visor", data_hoja=url("hoja.js"), data_pdfjs=url("pdf.js"), data_obrero=url("pdf-obrero.js")),
-            sesion=sesion, clase="de-hoja", guiones=("visor.js",), al_lado=al_lado)
+            "visor", "Documentos", h("noscript", h("p", "Esta pantalla necesita JavaScript.")), t.taller(
+                "visor", h("div", id="chicas"),
+                [h("p", id="problema", class_="malo", role="alert"), h("div", h("span", class_="gira"), h("b"), h("small"), id="ocupado", class_="ocupado", role="status", hidden=True),
+                 h("div", id="documentos", class_="hojas")],
+                [h("div", t.copias(), t.papel(), t.tinta(), t.mas(
+                    h("p", id="resumen", role="status", class_="tenue"),
+                    h("fieldset", h("legend", "Páginas en cada hoja"), t.seg("por", (("1", "1"), ("2", "2"), ("4", "4")), "1")), t.papel_grande(), h("div", id="enlaces")), class_="r"),
+                 t.imprimir()],
+                (h("i", hidden=True, data_doc=id, data_nombre=n) for id, n in docs),
+                data_hoja=url("hoja.js"), data_pdfjs=url("pdf.js"), data_obrero=url("pdf-obrero.js"), data_tarifas=json.dumps(t.tarifas(self.tarifas()))),
+            sesion=sesion, clase="de-hoja", guiones=("visor.js",), al_lado=al_lado, entera=not al_lado)
 
     def _al_lado(self, sesion, c: dict) -> Html:
         """La columna de la derecha: lo que pidió, con sus fotos ya sacadas del chat, y qué se puede hacer con eso."""

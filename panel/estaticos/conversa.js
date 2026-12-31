@@ -9,11 +9,11 @@ if (rollo && chat) {
     try {
       const r = await fetch(`${chat}/nuevos?h=${huella}`); if (!r.ok || r.redirected) return; const d = await r.json(), primera = !huella; if (fin.aborted) return; huella = d.huella; if (!d.html) return;
       const lejos = Math.abs(rollo.scrollTop) > 120, x = document.createElement("template"); x.innerHTML = d.html; // lo arma el servidor, ya limpio
-      if (!primera) { rollo.replaceChildren(x.content); if (!lejos) rollo.scrollTop = 0; }
+      if (!primera) { const n = rollo.querySelectorAll(".burbujas > li").length; rollo.replaceChildren(x.content); const l = rollo.querySelectorAll(".burbujas > li"); if (l.length > n) l[l.length - 1].classList.add("llega"); if (!lejos) rollo.scrollTop = 0; }
       document.dispatchEvent(new CustomEvent("chat:nuevo", { detail: d }));
     } catch { /* sin internet: se intenta en la próxima */ } finally { pidiendo = false; }
   };
-  const cada = setInterval(alDia, 6000); fin.addEventListener("abort", () => clearInterval(cada)); alDia(); document.addEventListener("visibilitychange", alDia, { signal: fin });
+  const cada = setInterval(alDia, 6000); fin.addEventListener("abort", () => clearInterval(cada)); alDia(); document.addEventListener("visibilitychange", alDia, { signal: fin }); document.addEventListener("chat:al-dia", alDia, { signal: fin });
 
   if (f) {
     const caja = f.elements.texto, archivo = f.elements.archivo, boton = f.querySelector("button.principal"), malo = f.querySelector(".malo"), adj = f.querySelector(".adjunto");
@@ -52,13 +52,13 @@ empezar(); document.addEventListener("mesa:cambio", empezar);
 // La lista de la izquierda no se mueve ni se recarga: se pone al día sola, y al tocar un chat solo cambia la conversación.
 const buzon = document.querySelector(".buzon");
 if (buzon) {
-  let h = "", n = +buzon.dataset.n || 60, viaje; const ancha = matchMedia("(min-width: 900px)"), marcado = () => buzon.querySelector(".fila-chat[aria-current]");
+  let h = "", n = +buzon.dataset.n || 60, viaje; const ancha = matchMedia("(min-width: 900px)"), lista = () => buzon.querySelector(".filas-chat"), marcado = () => buzon.querySelector(".fila-chat[aria-current]");
   const alDia = async (ya) => {
     if (document.hidden || !("lista" in buzon.dataset)) return;
     try {
       const r = await fetch(`/panel/chats/lista?ver=${buzon.dataset.lista}&elegido=${buzon.dataset.elegido || ""}&n=${n}&h=${h}`); if (!r.ok || r.redirected) return;
       const d = await r.json(), primera = !h && !ya; h = d.huella; if (!d.html || primera || buzon.matches(":active")) { if (d.html && !primera) h = "-"; return; } // si están tocando un chat, no se le quita de abajo
-      const x = document.createElement("template"), alto = buzon.scrollTop; x.innerHTML = d.html; buzon.querySelector(".filas-chat").replaceWith(x.content); marcar(buzon.dataset.elegido); buzon.scrollTop = alto;
+      const x = document.createElement("template"), alto = lista().scrollTop; x.innerHTML = d.html; lista().replaceWith(x.content); marcar(buzon.dataset.elegido); lista().scrollTop = alto;
     } catch { /* en la próxima */ }
   };
   const marcar = (id) => { for (const a of buzon.querySelectorAll(".fila-chat")) if (new URL(a.href).pathname.split("/").pop() === id) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current"); };
@@ -73,6 +73,19 @@ if (buzon) {
       for (const x of document.querySelectorAll("main > .nota")) x.remove(); document.dispatchEvent(new Event("mesa:cambio"));
     } catch (e) { if (e.name !== "AbortError") location.href = ruta; } // si algo falla, se abre como página normal
   };
+  // completar: el chat se va de la lista y se abre el que sigue, sin recargar
+  document.addEventListener("submit", async (e) => {
+    const f = e.target; if (f.id !== "completar" || !ancha.matches) return; e.preventDefault(); const nombre = document.querySelector(".conversa h2")?.textContent || "El chat", ruta = f.action, csrf = f.elements.csrf.value;
+    try { const r = await fetch(ruta, { method: "POST", body: new URLSearchParams(new FormData(f)), redirect: "manual" }); if (r.type !== "opaqueredirect") throw new Error(); } catch { delete f.dataset.enviado; f.querySelector("button").textContent = "Probá otra vez"; f.querySelector("button").removeAttribute("aria-busy"); return brindis("No se pudo completar. Probá otra vez."); }
+    const fila = [...buzon.querySelectorAll(".fila-chat")].find((a) => a.pathname === new URL(ruta).pathname), sigue = fila && (fila.nextElementSibling?.matches(".fila-chat") ? fila.nextElementSibling : fila.previousElementSibling); h = "-";
+    brindis(`${nombre} quedó completo`, { texto: "Deshacer", hacer: async () => { await fetch(ruta, { method: "POST", body: new URLSearchParams({ csrf, que: "abrir" }), redirect: "manual" }).catch(() => {}); alDia(true); pasar(ruta, true); } });
+    if (fila) {
+      const alto = fila.offsetHeight, quieto = matchMedia("(prefers-reduced-motion: reduce)").matches, debajo = []; for (let x = fila.nextElementSibling; x && debajo.length < 16; x = x.nextElementSibling) debajo.push(x);
+      if (!quieto) await fila.animate([{}, { opacity: 0, transform: "translateX(-24px)" }], { duration: 170, easing: "ease-out", fill: "forwards" }).finished.catch(() => {});
+      fila.remove(); if (!quieto) for (const x of debajo) x.animate([{ transform: `translateY(${alto}px)` }, { transform: "none" }], { duration: 240, easing: "cubic-bezier(.23, 1, .32, 1)" });
+    }
+    if (sigue) pasar(sigue.href, true); else location.href = "/panel/chats";
+  });
   buzon.addEventListener("click", (e) => {
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
     const mas = e.target.closest(".mas-chats"); if (mas) { e.preventDefault(); n += 60; h = ""; mas.textContent = "Trayendo más…"; return alDia(true); }

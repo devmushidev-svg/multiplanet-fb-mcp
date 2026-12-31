@@ -165,7 +165,7 @@ def registrar(sitio: Sitio, pedidos: Pedidos, ver_chats: VistasChats | None = No
                 raise Conflicto("Esa acción no existe.")
         except Conflicto as e:
             return pagina(ver.ficha(sesion, pedidos.pedido(id), ("error", str(e))), 409)
-        return ir("/panel/mostrador" if form.get("volver") == "mostrador" else f"/panel/pedidos/{id}", ok)
+        return ir({"mostrador": "/panel/mostrador", "pedidos": "/panel/pedidos", "hoy": sitio.vista.inicio(sesion)}.get(str(form.get("volver")), f"/panel/pedidos/{id}"), ok)
 
     @ruta("/panel/pedidos/foto/{sha}", ["GET"], equipo=True)
     async def pedido_foto(request, sesion):

@@ -16,6 +16,7 @@ from .precios import mostrar
 
 GRUPOS = (("atrasado", "Atrasados"), ("hoy", "Hoy"), ("sin_fecha", "Sin fecha"), ("manana", "Mañana"),
           ("despues", "Después"))
+COLUMNAS = (("falta", "Falta un dato"), ("nuevo", "Por hacer"), ("haciendo", "Haciéndose"), ("listo", "Listo"))
 HORAS = [f"{h:02d}:{m}" for h in range(7, 21) for m in ("00", "30")]
 
 
@@ -62,8 +63,7 @@ class VistasPedidos:
             p["precio_centavos"] is None and not cerrado and "Sin precio") or ""
         return h("a",
                  h("div", talon, class_="talon"),
-                 h("img", src=f"/panel/pedidos/foto/{p['fotos'][0]['sha']}?m=1", alt="", loading="lazy", class_="muestra") if p["fotos"] else
-                 dibujo(p["tipo"]),
+                 self.muestra(p),
                  h("div", h("b", p["cliente"], class_="cliente"), h("p", self._corto(p), class_="que")),
                  h("p", tarde and h("span", self._tarde(p), class_="et tarde"),
                        p["estado"] in ("haciendo", "listo") and h(
@@ -91,32 +91,72 @@ class VistasPedidos:
                  h("button", texto, class_=clase or None), method="post", action=f"/panel/pedidos/{p['id']}/hacer",
                  data_una_vez=True)
 
-    # -- lista -----------------------------------------------------------------------------
+    # -- el tablero ------------------------------------------------------------------------
 
-    def lista(self, sesion, q: str = "", quien: str = "", aviso=None) -> Html:
-        filas = self.p.buscar(q) if q else self.p.abiertos(quien or None)
-        gente = self.p.gente()
-        buscador = h("form", h("input", type="search", name="q", value=q, placeholder="Nombre, teléfono o detalle",
-                               aria_label="Buscar pedidos"), h("button", icono("buscar"), aria_label="Buscar"),
+    @staticmethod
+    def muestra(p: dict) -> Html:
+        """La foto del trabajo o, si no hay, su ícono en el color de ese tipo."""
+        return h("img", src=f"/panel/pedidos/foto/{p['fotos'][0]['sha']}?m=1", alt="", loading="lazy", class_="muestra") if p["fotos"] else \
+            h("span", icono(p["tipo"]), class_=f"muestra k-{p['tipo']}", aria_hidden="true")
+
+    def para(self, p: dict) -> Html:
+        """Para cuándo es, o cuánto lleva tarde."""
+        if p["cuando"] == "atrasado":
+            return h("span", self._tarde(p), class_="ficha-et tarde")
+        dia = p["dia"] and self._dia(p["dia"])
+        hora = p["hora"] and hora_12(p["hora"])
+        return h("span", hora if hora and dia == "Hoy" else ", ".join(filter(None, (dia, hora))) or "Sin fecha", class_=f"ficha-et {p['estado']}")
+
+    def paso(self, sesion, p: dict, volver: str = "pedidos") -> Html:
+        """El siguiente paso, en un toque. Lo que lleva dinero o hay que pensar se hace en la ficha."""
+        def avanzar(texto, clase="", **c):
+            return self._form(sesion, p, "avanzar", texto, clase, volver=volver, **c)
+        ficha = f"/panel/pedidos/{p['id']}"
+        if p["estado"] == "nuevo" and p["falta"]:
+            return self._whatsapp(p, reglas.mensaje_falta(p), "Preguntarle") if p["telefono"] else h("a", "Completar", href=f"{ficha}/editar", class_="boton")
+        if p["estado"] == "nuevo":
+            return avanzar("Empezar igual", igual=1) if p["reparo"] else avanzar("Empezar")
+        if p["estado"] == "haciendo":
+            return avanzar("Marcar listo")
+        return h("div", p["telefono"] and self._whatsapp(p, reglas.mensaje_listo(p), "Avisarle"),
+                 avanzar("Entregar", "principal") if not p["reparo"] else
+                 h("a", f"Cobrar {mostrar(p['saldo'])}" if p["saldo"] else "Entregar", href=ficha, class_="boton principal"), class_="botones")
+
+    def _tarjeta(self, sesion, p: dict) -> Html:
+        falta = p["estado"] == "nuevo" and p["reparo"]
+        return h("article",
+                 h("a", self.muestra(p), h("h3", p["cliente"]), h("p", self._corto(p)), href=f"/panel/pedidos/{p['id']}"),
+                 falta and h("p", falta.rstrip("."), class_="le-falta"),
+                 h("p", self.para(p), p["estado"] == "haciendo" and p["responsable"] and h("small", p["responsable"]),
+                   h("b", mostrar(p["precio_centavos"])) if p["precio_centavos"] is not None else None, class_="al-pie"),
+                 self.paso(sesion, p), class_="trabajo", data_id=p["id"])
+
+    def lista(self, sesion, q: str = "", quien: str = "", aviso=None, seccion: str = "pedidos") -> Html:
+        filas, gente, hoy = self.p.buscar(q) if q else self.p.abiertos(quien or None), self.p.gente(), self.p.local()
+        buscador = h("form", h("button", icono("buscar"), aria_label="Buscar"),
+                     h("input", type="search", name="q", value=q, placeholder="Nombre, teléfono o detalle", aria_label="Buscar pedidos"),
                      method="get", action="/panel/pedidos", class_="buscador", role="search")
         filtros = not q and len(gente) > 1 and h(
             "nav", h("a", "Todos", href="/panel/pedidos", aria_current=None if quien else "true"),
             (h("a", n, href=f"/panel/pedidos?quien={_url(n)}", aria_current="true" if n == quien else None) for n in gente),
             class_="filtros", aria_label="Quién lo lleva")
+        tarde, de_hoy = (sum(p["cuando"] == c for p in filas) for c in ("atrasado", "hoy"))
+        dice = f"{DIAS_LARGOS[hoy.weekday()].capitalize()} {hoy.day} de {MESES[hoy.month - 1]}"
         if q:
             cuerpo = [h("p", f"{len(filas)} con «{q}». ", h("a", "Ver los de ahora", href="/panel/pedidos"), class_="tenue"),
-                      h("div", map(self.boleto, filas), class_="boletos") if filas else
-                      vacio("No encontré ninguno. Probá con el teléfono.", dibujo="buscar")]
+                      h("div", map(self.boleto, filas), class_="boletos") if filas else vacio("No encontré ninguno. Probá con el teléfono.", dibujo="buscar")]
         elif filas:
-            cuerpo = self._grupos(filas)
+            dice += "".join((f". {de_hoy} para hoy" if de_hoy else "", f"{' y' if de_hoy else '.'} {tarde} {'atrasado' if tarde == 1 else 'atrasados'}" if tarde else "")) + "."
+            grupos = {k: [] for k, _ in COLUMNAS}
+            for p in filas:
+                grupos["falta" if p["estado"] == "nuevo" and p["falta"] else p["estado"]].append(p)
+            cuerpo = [h("div", (h("section", h("h2", n, h("small", len(grupos[k]))), [self._tarjeta(sesion, p) for p in grupos[k][:40]],
+                                  len(grupos[k]) > 40 and h("p", f"Y {len(grupos[k]) - 40} más. Buscalos por nombre.", class_="tenue"), class_=f"c-{k}")
+                                for k, n in COLUMNAS), class_="tablero")]
         else:
-            cuerpo = [vacio("No hay pedidos pendientes.", h("p", "Cuando alguien pida algo por WhatsApp, anotalo acá y no se "
-                                                            "olvida."), dibujo="detalle")]
-        hoy = self.p.local()
-        return self.m.pagina(
-            "pedidos", "Pedidos", filtros, *cuerpo, sesion=sesion, aviso=aviso, clase="de-pedidos",
-            junto=[h("p", f"{DIAS_LARGOS[hoy.weekday()].capitalize()} {hoy.day} de {MESES[hoy.month - 1]}"), buscador,
-                   h("a", icono("mas"), "Anotar pedido", href="/panel/pedidos/nuevo", class_="boton principal anotar")])
+            cuerpo = [vacio("No hay pedidos pendientes.", h("p", "Cuando alguien pida algo, anotalo y aparece aquí."), dibujo="detalle")]
+        return self.m.pagina(seccion, "Pedidos", filtros, *cuerpo, sesion=sesion, aviso=aviso, clase="de-pedidos", refrescar_cada=0 if q else 60,
+                             junto=[h("p", dice), buscador])
 
     # -- anotar y editar -------------------------------------------------------------------
 
@@ -418,12 +458,12 @@ class VistasPedidos:
               h("p", "Para precio por mayor, agregá la misma con otro «desde».", class_="tenue"),
               h("button", "Guardar tarifa"), method="post", action="/panel/calcular", class_="ficha", data_una_vez=True))
         return self.m.pagina(
-            "calcular" if not self.m._todo(sesion) else "pedidos", "Calcular impresión", resultado,
+            "calcular", "Calcular impresión", resultado,
             form if tarifas else vacio("Todavía no hay tarifas.", h("p", "Agregá abajo cuánto cobran por página." if
                                                                     sesion["dueno"] else "Pedile al dueño que las ponga."),
                                        dibujo="calcular"),
             editar, sesion=sesion, aviso=aviso, clase="angosta",
-            volver="/panel/pedidos" if self.m._todo(sesion) else None)
+            volver="/panel/trabajo")
 
     # -- del dueño -------------------------------------------------------------------------
 
@@ -433,7 +473,6 @@ class VistasPedidos:
                    todo and ("productos", "Productos y precios", "De aquí salen los precios que se publican", "/panel/productos"),
                    ("calcular", "Calcular impresión", "Contar páginas y cobrar bien" + (". Tus tarifas" if dueno else ""),
                     "/panel/calcular"),
-                   dueno and ("mostrador", "Mostrador", "Los trabajos en columnas, como los ven los empleados", "/panel/mostrador"),
                    dueno and ("respuestas", "Respuestas listas", "Los mensajes que copian para contestar", "/panel/respuestas"),
                    dueno and ("publicaciones", "IA para toppers", "La ayuda gratis de Cloudflare: conectarla y ver cuánto queda", "/panel/ia"),
                    dueno and ("chats", "WhatsApp", "Conectar las líneas y ver los chats", "/panel/chats/conexion"),

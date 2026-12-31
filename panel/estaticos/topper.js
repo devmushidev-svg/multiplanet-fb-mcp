@@ -85,7 +85,7 @@ export function medidas(lee, forma, ancho, cuantas) {
 const formulario = globalThis.document?.getElementById("topper");
 if (formulario) {
   const $ = (id) => document.getElementById(id), crear = (e, mas = {}) => Object.assign(document.createElement(e), mas), campos = formulario.elements;
-  const { PAPEL, bajar, imprimir, ocupar, pedazo: cortada, puntos, traer } = await import(formulario.dataset.hoja);
+  const { PAPEL, bajar, boton, imprimir, ocupar, pedazo: cortada, puntos, traer } = await import(formulario.dataset.hoja);
   const nombres = { pacifico: "Pacifico", lobster: "Lobster", "luckiest-guy": "Luckiest Guy", "great-vibes": "Great Vibes", fredoka: "Fredoka", chewy: "Chewy" };
   await Promise.all(formulario.dataset.letras.split(" ").map((u) => { const f = new FontFace(nombres[u.match(/([\w-]+)\.woff2/)[1]], `url(${u})`); document.fonts.add(f); return f.load(); })).catch(() => {});
 
@@ -133,7 +133,7 @@ if (formulario) {
 
   const acomodar = () => {
     const mio = ++turno, lista = $("hojas"), copias = Math.min(50, Math.max(1, Math.round(num("copias", 1)))), orilla = Math.min(1, Math.max(0, num("orilla", .25))), [pw, ph] = PAPEL[campos.papel.value], margen = .5;
-    plan = null; lista.replaceChildren(); for (const id of ["imprimir", "bajar"]) $(id).disabled = true;
+    plan = null; lista.replaceChildren(); $("bajar").disabled = true; boton($("imprimir"), 0); formulario.classList.toggle("vacia", !piezas.some((x) => x.que === "figura"));
     if (!piezas.length) { $("resumen").textContent = ""; return; }
     const dpi = 2.54 / CELDA * 4, W = Math.floor((pw - 2 * margen) / CELDA), H = Math.floor((ph - 2 * margen) / CELDA), todas = Array(copias).fill(piezas).flat();
     const mascaras = new Map(piezas.map((p) => { // cada cuadrito que toca la pieza, y uno más alrededor para que quepa la tijera
@@ -145,7 +145,7 @@ if (formulario) {
     if (!puestas) { $("resumen").textContent = "Revisá lo que está en rojo."; decir("Una pieza no cabe en esa hoja. Bajale el tamaño o elegí un papel más grande."); return; }
     const cuantas = Math.max(...puestas.map((p) => p.hoja)) + 1; plan = { cm: [pw, ph], margen, orilla, cuantas, puestas: puestas.map((q) => ({ ...q, p: todas[q.i], m: mascaras.get(todas[q.i]) })) };
     $("resumen").textContent = `${todas.length} ${todas.length === 1 ? "pieza" : "piezas"} en ${cuantas} ${cuantas === 1 ? "hoja" : "hojas"} ${formulario.querySelector("[name=papel]:checked + span").textContent.toLowerCase()}`;
-    for (const id of ["imprimir", "bajar"]) $(id).disabled = false;
+    $("bajar").disabled = false; boton($("imprimir"), cuantas);
     for (let n = 0; n < cuantas; n++) { const l = crear("canvas"); l.setAttribute("role", "img"); l.setAttribute("aria-label", "Vista previa de la hoja"); lista.append(l); requestAnimationFrame(() => mio === turno && pintar(l, n, cuantas > 4 ? 50 : 100)); }
   };
   const pintar = (l, n, dpi) => {
@@ -159,11 +159,11 @@ if (formulario) {
 
   const listar = () => {
     $("piezas").replaceChildren(...piezas.map((p, i) => {
-      const li = crear("li", { className: "con-medida" }), l = crear("canvas", { width: 112, height: 112 }), x = l.getContext("2d"), e = 108 / Math.max(p.dibujo.width, p.dibujo.height), et = crear("label", { textContent: "cm" });
-      const n = crear("input", { type: "number", min: 1, max: 40, step: "0.1", value: p.cm, inputMode: "decimal" }), q = crear("button", { type: "button", textContent: "Quitar", className: "enlace" });
+      const li = crear("li", { className: "con-medida" }), l = crear("canvas", { width: 112, height: 112 }), x = l.getContext("2d"), e = 108 / Math.max(p.dibujo.width, p.dibujo.height), et = crear("label", { title: "Cuánto mide el lado más largo" });
+      const n = crear("input", { type: "number", min: 1, max: 40, step: "0.1", value: p.cm, inputMode: "decimal" }), q = crear("button", { type: "button", textContent: "✕", className: "fuera", title: "Quitar" }); n.setAttribute("aria-label", "Centímetros"); q.setAttribute("aria-label", "Quitar esta pieza");
       x.imageSmoothingQuality = "high"; x.drawImage(p.dibujo, 56 - p.dibujo.width * e / 2, 56 - p.dibujo.height * e / 2, p.dibujo.width * e, p.dibujo.height * e);
       n.addEventListener("input", (ev) => { ev.stopPropagation(); const v = parseFloat(n.value); if (v >= 1 && v <= 40) { p.cm = v; p.mano = true; decir(); acomodar(); } });
-      q.addEventListener("click", () => { piezas.splice(i, 1); if (campos[p.que]) campos[p.que].value = ""; listar(); }); et.append(n); li.append(l, et, q); return li;
+      q.addEventListener("click", () => { piezas.splice(i, 1); if (campos[p.que]) campos[p.que].value = ""; listar(); }); et.append(n, "cm"); li.append(l, q, et); return li;
     })); acomodar();
   };
 
@@ -176,7 +176,7 @@ if (formulario) {
   const jpeg = () => { const e = Math.min(1, 1024 / Math.max(foto.width, foto.height)), [c, x] = lienzo(foto.width * e, foto.height * e); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(foto, 0, 0, c.width, c.height); return new Promise((ok) => c.toBlob(ok, "image/jpeg", .88)); };
   const abrir = async (b64) => createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: "image/jpeg" }));
   const con = (b, hacer) => async () => { if (b.disabled) return; const antes = [...b.childNodes]; b.disabled = true; b.textContent = "Un momento…"; decir(); try { await hacer(); } catch (e) { decir(e.message || "No se pudo. Probá otra vez."); } ocupar(); $("hojas").hidden = false; b.replaceChildren(...antes); b.disabled = false; if (b.id === "imprimir" || b.id === "bajar") b.disabled = !plan; };
-  const usar = (img, sumar) => { const p = separar(img); if (!p.length) throw new Error("No encontré ninguna figura en esa imagen."); figuras(p, sumar); letras(); listar(); };
+  const usar = (img, sumar) => { formulario.classList.remove("buscando"); const p = separar(img); if (!p.length) throw new Error("No encontré ninguna figura en esa imagen."); figuras(p, sumar); letras(); listar(); };
 
   /** Solo un pedazo de la foto, en un cuadro blanco: así la IA copia esa figura en vez de inventarla cuando están encimadas. */
   const pedazo = ([y0, x0, y1, x1]) => {
@@ -217,6 +217,7 @@ if (formulario) {
     const v = open("about:blank", "google"); decir();
     try { const { url } = await pedir("enlace", { foto: await jpeg() }), a = `https://lens.google.com/uploadbyurl?url=${encodeURIComponent(url)}&hl=es`; if (v) { v.opener = null; v.location = a; } else location.href = a; } catch (e) { v?.close(); decir(e.message); }
   });
+  $("otra-imagen").addEventListener("click", () => { formulario.classList.toggle("buscando"); formulario.querySelector(".mas-cosas").open = false; });
   $("personaje").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("google").click(); } });
   $("personaje").addEventListener("input", (e) => { e.stopPropagation(); apuntar(); });
   $("parecidas")?.addEventListener("click", con($("parecidas"), async () => {

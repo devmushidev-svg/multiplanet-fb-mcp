@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const codigo = readFileSync(new URL("../panel/estaticos/hoja.js", import.meta.url));
-const { PAPEL, acomodar, corteGirado, entender, leerMedidas, pdf } = await import("data:text/javascript;base64," + codigo.toString("base64"));
+const { PAPEL, acomodar, cobrar, corteGirado, dinero, entender, leerMedidas, pdf } = await import("data:text/javascript;base64," + codigo.toString("base64"));
 const base = { papel: "carta", orilla: 0.5, espacio: 0.3, por: 4, medidas: [], cols: 2, filas: 2, llenar: false };
 
 // nada se sale de la hoja ni se encima
@@ -93,4 +93,12 @@ test("al girar la foto el recorte sigue en el mismo pedazo", () => {
   assert.deepEqual(corteGirado([0, 0, 1, 1], 7, 100, 200, 124, 211), [0, 0, 1, 1]);
   for (const g of [-30, 5, 44, 100]) { const [x, y, w, h] = corteGirado([0, 0, .9, .9], g, 100, 200, 180, 220); assert.ok(x >= 0 && y >= 0 && x + w <= 1.000001 && y + h <= 1.000001); }
   for (const modo of ["varias", "medida"]) assert.ok(acomodar([{ r: 1.4, copias: 4, fijo: true }], { ...base, modo, medidas: leerMedidas("12 ancho") }).hojas.flat().every((p) => !p.giro), modo); // la que giró la persona no se vuelve a voltear
+});
+
+test("cobra solo si hay una tarifa clara para ese papel y esa tinta", () => {
+  const t = [["Carta a color", 1, 1000], ["Carta, blanco y negro", 1, 200], ["Carta, blanco y negro", 50, 150], ["Oficio color", 1, 1500], ["Foto a color", 1, 2500]];
+  assert.equal(cobrar(t, "carta", false, 6), 6000); assert.equal(dinero(6000), "L 60"); assert.equal(dinero(999), "L 9.99");
+  assert.equal(cobrar(t, "carta", true, 49), 9800); assert.equal(cobrar(t, "carta", true, 50), 7500);
+  assert.equal(cobrar(t, "oficio", false, 2), 3000); assert.equal(cobrar(t, "oficio", true, 2), null); assert.equal(cobrar(t, "carta", false, 2, true), 5000);
+  assert.equal(cobrar([...t, ["Carta color doble cara", 1, 1800]], "carta", false, 1), null); assert.equal(cobrar([["Impresión", 1, 500]], "carta", false, 1), null); assert.equal(dinero(null), "");
 });

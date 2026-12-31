@@ -71,10 +71,29 @@ def test_el_equipo_entra_con_el_mismo_enlace_sin_contrasena(web, ped, app):  # n
         assert "Ashley" in otra.get(camino).text and otra.get(camino[:-1] + "_x").status_code == 404
         assert otra.get("/panel/mostrador").status_code == 303
         r = otra.post(camino, data={"nombre": "Ashley"})
-        assert r.headers["location"] == "/panel/chats" and "Mostrador" in otra.get("/panel/mostrador").text
+        assert r.headers["location"] == "/panel/chats" and "Pedidos" in otra.get("/panel/mostrador").text
         assert otra.get("/panel/equipo").status_code == 303
         for malo in ("mario", "Nadie", ""):  # el enlace no abre la cuenta del dueño
             assert otra.post(camino, data={"nombre": malo}).status_code == 200
     assert otra.post(camino, data={"nombre": "Ashley"}, headers={"origin": "https://otro.example"}).status_code == 403
     assert web.enviar("/panel/equipo", que="enlace").status_code == 303
     assert otra.get("/panel/mostrador").status_code == 303 and otra.get(camino).status_code == 404 and web.get("/panel").status_code == 200
+
+
+def test_hoy_pone_cada_entrega_en_su_hora(web, ped):  # noqa: F811
+    from datetime import timedelta
+    ahora = ped.local()
+    uno = ped.pedido(anotar(web, cuando="hoy", hora="16:30"))
+    html = web.get("/panel").text
+    assert uno["dia"] == ahora.date().isoformat() and "Lo que sigue" in html
+    empieza = max(7, min(ahora.hour - 2, 11))
+    assert f'class="cita q{max(0, min((16 - empieza) * 4 + 2, 31))} f0' in html and "style=" not in html
+    anotar(web, cuando="otro", dia=(ahora + timedelta(days=3)).date().isoformat(), hora="16:30")
+    assert web.get("/panel").text.count('class="cita ') == 1  # lo de otro día no va en la línea de hoy
+
+
+def test_el_tablero_se_queda_donde_estaba(web, ped):  # noqa: F811
+    p = ped.pedido(anotar(web))
+    for volver, a in (("pedidos", "/panel/pedidos?ok="), ("hoy", "/panel?ok="), ("https://otro.example", f"/panel/pedidos/{p['id']}?ok=")):
+        r = web.enviar(f"/panel/pedidos/{p['id']}/hacer", que="avanzar", version=ped.pedido(p["id"])["version"], igual="1", volver=volver)
+        assert r.status_code == 303 and r.headers["location"].startswith(a), volver

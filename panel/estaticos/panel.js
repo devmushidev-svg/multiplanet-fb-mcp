@@ -14,7 +14,6 @@ document.addEventListener("submit", (e) => {
 document.addEventListener("invalid", (e) => temblar(e.target.closest("label, fieldset") || e.target), true);
 
 document.addEventListener("click", async (e) => {
-  for (const d of document.querySelectorAll(".crear[open]")) if (!d.contains(e.target) || e.target.closest("a")) d.open = false;
   const b = e.target.closest("[data-copiar]");
   if (!b) return;
   const antes = b.textContent;
@@ -22,7 +21,6 @@ document.addEventListener("click", async (e) => {
   catch { b.textContent = "Mantené apretado el texto para copiarlo"; }
   setTimeout(() => { b.textContent = antes; }, 2000);
 });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") for (const d of document.querySelectorAll(".crear[open]")) d.open = false; });
 
 // Aprobar deslizando: así nadie publica por un toque sin querer. El botón de siempre sigue ahí para el teclado.
 for (const f of document.querySelectorAll("form.deslizar")) {
@@ -68,6 +66,42 @@ for (const r of document.querySelectorAll(".respuesta")) {
     globo.textContent = copiar.dataset.copiar = t; abrir.href = `https://wa.me/?text=${encodeURIComponent(t)}`;
   });
 }
-// El tablero se pone al día solo, si nadie lo está usando en ese momento.
+// Un aviso chico abajo, que se va solo. `accion`: { texto, hacer } para arrepentirse.
+let aviso, seVa;
+globalThis.brindis = (texto, accion) => {
+  if (!aviso) { aviso = crear("div", "brindis"); aviso.setAttribute("role", "status"); document.body.append(aviso); }
+  aviso.replaceChildren(crear("span", "", texto)); if (accion) { const b = crear("button", "", accion.texto); b.type = "button"; b.onclick = () => { aviso.classList.remove("sale"); accion.hacer(); }; aviso.append(b); }
+  requestAnimationFrame(() => aviso.classList.add("sale")); clearTimeout(seVa); seVa = setTimeout(() => aviso.classList.remove("sale"), accion ? 6000 : 2600);
+};
+// La línea del día empieza a la vista en la hora de ahora
+for (const d of document.querySelectorAll(".dia-linea")) d.scrollLeft = d.querySelector(".ahora").offsetLeft - 90;
+// Más y menos
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-suma]"); if (!b) return; const n = b.parentElement.querySelector("input"), v = Math.min(+n.max, Math.max(+n.min, (parseInt(n.value, 10) || 1) + +b.dataset.suma));
+  if (v !== +n.value) { n.value = v; n.dispatchEvent(new Event("input", { bubbles: true })); }
+});
+// Lo que se abre encima se cierra al tocar afuera
+document.addEventListener("pointerdown", (e) => { for (const d of document.querySelectorAll(".mas-cosas[open]")) if (!d.contains(e.target)) d.open = false; });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") for (const d of document.querySelectorAll(".mas-cosas[open]")) d.open = false; });
+
+// El tablero: al tocar el siguiente paso la tarjeta se pasa sola de columna, sin recargar. También se pone al día solo, si nadie lo está usando.
+const calmado = matchMedia("(prefers-reduced-motion: reduce)"), tablero = () => document.querySelector(".tablero");
+const cambiarTablero = (texto) => {
+  const d = new DOMParser().parseFromString(texto, "text/html"), nuevo = d.querySelector(".tablero"), viejo = tablero(); if (!nuevo || !viejo) return location.reload();
+  const antes = new Map([...viejo.querySelectorAll("[data-id]")].map((x) => [x.dataset.id, x.getBoundingClientRect()])), altos = [...viejo.children].map((x) => x.scrollTop); viejo.replaceWith(nuevo); [...nuevo.children].forEach((x, i) => { x.scrollTop = altos[i] || 0; });
+  const t = d.querySelector(".titulo > p"); if (t) document.querySelector(".titulo > p")?.replaceWith(t); if (calmado.matches) return;
+  for (const x of nuevo.querySelectorAll("[data-id]")) {
+    const a = antes.get(x.dataset.id), b = x.getBoundingClientRect(); if (!a || (Math.abs(a.left - b.left) < 1 && Math.abs(a.top - b.top) < 1) || b.top > innerHeight) continue;
+    const paso = Math.abs(a.left - b.left) > 1; x.style.zIndex = paso ? 5 : ""; x.animate([{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px)` }, { transform: "none" }], { duration: paso ? 340 : 240, easing: "cubic-bezier(.77, 0, .175, 1)" }).finished.then(() => { x.style.zIndex = ""; }, () => {});
+  }
+};
+document.addEventListener("submit", async (e) => {
+  const f = e.target; if (!f.closest(".tablero") || e.defaultPrevented) return; e.preventDefault(); const boton = f.querySelector("button");
+  try {
+    const r = await fetch(f.action, { method: "POST", body: new URLSearchParams(new FormData(f)) }), texto = await r.text();
+    if (r.ok) return cambiarTablero(texto);
+    brindis(new DOMParser().parseFromString(texto, "text/html").querySelector(".nota, h1 + p")?.textContent || "No se pudo."); cambiarTablero(await (await fetch(location.href)).text());
+  } catch { delete f.dataset.enviado; boton.textContent = "Probá otra vez"; boton.removeAttribute("aria-busy"); brindis("Se cortó el internet. Probá otra vez."); }
+});
 const cada = +document.querySelector("main[data-refrescar]")?.dataset.refrescar;
-if (cada) setInterval(() => { if (!document.hidden && !document.activeElement?.matches("input, textarea, select") && !document.querySelector("[data-enviado]")) location.reload(); }, cada * 1000);
+if (cada) setInterval(async () => { if (document.hidden || document.activeElement?.matches("input, textarea, select") || document.querySelector("[data-enviado]")) return; if (!tablero()) return location.reload(); try { const r = await fetch(location.href); if (r.ok && !r.redirected) cambiarTablero(await r.text()); } catch { /* en la próxima */ } }, cada * 1000);

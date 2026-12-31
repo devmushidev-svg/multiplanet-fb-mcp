@@ -17,6 +17,7 @@ from .pedidos import Pedidos
 from .precios import a_centavos
 from .publicador import Publicador
 from .vistas_chats import VistasChats
+from .web_pedidos import AVISOS as DE_PEDIDOS
 from .web import Sitio, ir, pagina, subir
 
 AVISOS = {
@@ -38,7 +39,7 @@ def registrar(sitio: Sitio, almacen: Almacen, publicador: Publicador, cola: Cola
     ruta, ver = sitio.ruta, vistas.Vistas(almacen, cola, pedidos, sitio.vista, ver_chats)
 
     def aviso_de(request: Request, sesion=None):
-        aviso, de = AVISOS.get(request.query_params.get("ok", "")), request.query_params.get("de", "")
+        aviso, de = (AVISOS | DE_PEDIDOS).get(request.query_params.get("ok", "")), request.query_params.get("de", "")
         if aviso and re.fullmatch(r"\d{1,9}", de):  # después de decidir ya se ve la siguiente: decir qué pasó con la otra
             try:
                 return ver.aviso_decidido(sesion, aviso, almacen.borrador(int(de)))

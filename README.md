@@ -87,7 +87,7 @@ En `/panel` hay dos cosas: los **pedidos** que llegan por WhatsApp o al mostrado
 los agentes y aprueba una persona.
 
 > **Con Facebook de verdad (`FB_DRY_RUN=0`) el panel enciende solo los pedidos.** Con `PANEL_PUBLICAR=1` enciende también
-> publicaciones, agentes y resultados: lo que una persona aprueba sale en la página. Arriba dice «Publica de verdad».
+> publicaciones, agentes y resultados: lo que una persona aprueba sale en la página. En Redes dice «Publica de verdad».
 
 **Resultados.** Cada 3 horas (o con «Actualizar ahora») lee de Facebook las últimas 40 publicaciones de cada página, también
 las que salieron desde ChatGPT: personas alcanzadas, reacciones, comentarios y compartidos. El token necesita
@@ -105,7 +105,7 @@ reciben las que más y menos gente vio.
 
 | Pantalla | Para qué |
 |---|---|
-| Pedidos | Qué hay que hacer, ordenado por hora de entrega, con lo atrasado primero |
+| Pedidos | En columnas: falta un dato, por hacer, haciéndose y listo. Un toque pasa cada uno al siguiente paso |
 | Anotar pedido | Pregunta lo que hace falta según el trabajo: topper, impresión, globos, flores, documentos, papelería… |
 | Ficha | Mensajes listos para el cliente, fotos, abonos, historial y hoja para imprimir |
 | Calculadora | Cuenta las páginas de un PDF y saca el precio con las tarifas del negocio. El PDF no se guarda |
@@ -117,7 +117,7 @@ reciben las que más y menos gente vio.
 
 ### Chats de WhatsApp
 
-Los atiende el equipo: es lo primero que ve al entrar. La conexión, lo aprendido y bajar el historial son solo del dueño. Se conectan en **Chats → Conexión** con una llave de [WAIA Connect](https://waiaconnect.com) o de [Zernio](https://zernio.com)
+Los atiende el equipo: es lo primero que ve al entrar. La conexión, lo aprendido y bajar el historial son solo del dueño. Se conectan en **Ajustes → WhatsApp** con una llave de [WAIA Connect](https://waiaconnect.com) o de [Zernio](https://zernio.com)
 (o las dos: un número en cada una, y cada chat se contesta por el suyo). Las dos usan la función oficial de WhatsApp Business para tener la app y una conexión a la vez (*Coexistence*). Se contesta desde
 el mismo chat, con texto, fotos o documentos, hasta 24 horas después del último mensaje del cliente. **Solo sale lo que una persona escribe y manda**: ni los
 agentes ni la IA tienen cómo hacerlo. Si no sale, el chat lo dice y el cliente sigue como pendiente. El envío está probado con un WAIA y un Zernio de mentira.
@@ -270,10 +270,10 @@ En Linux o Mac es igual, con `python3 -m venv venv`, `venv/bin/python` y `export
 
 ### La pantalla de los empleados
 
-Quien entra con cuenta del equipo (Ajustes, Equipo) ve tres partes: **Chats** (es lo primero que sale), **Mostrador** (los trabajos en columnas) y
-**Trabajo nuevo**, para el cliente que llega sin escribir. En las dos se trabaja igual, con tres opciones a un toque: solo imprimir, sacar imágenes de
-una foto o documento (ordenado, o copiado tal cual). Se abren ahí mismo, ya llenas con las fotos y lo que se habló, y al documento se le piden los
-cambios con palabras. La hoja de currículum llena a mano se reconoce sola, aunque la foto venga acostada. El documento se va armando por hojas: la cédula por los dos lados, el título y la foto
+Quien entra con cuenta del equipo (Ajustes, Equipo) ve tres partes: **Chats** (es lo primero que sale), **Pedidos** (los trabajos en columnas) y
+**Trabajo**, para el cliente que llega sin escribir. En las dos se trabaja igual: a la derecha sale la hoja ya lista, con tres opciones (imprimir, sacar
+imágenes de una foto o documento), y el botón naranja lleva de un paso al otro: preparar, avisarle al cliente y entregar. El precio sale de las tarifas
+de la calculadora y solo cuando hay una que calza con el papel y la tinta. Al documento se le piden los cambios con palabras. La hoja de currículum llena a mano se reconoce sola, aunque la foto venga acostada. El documento se va armando por hojas: la cédula por los dos lados, el título y la foto
 carnet se recortan y se suman solas, y sale todo junto para imprimir o en Word. Al imprimir, las medidas nunca
 deforman ni cortan la foto. Las cuentas se prueban con `node --test tests/*.test.mjs` (pytest también las corre si hay Node).
 

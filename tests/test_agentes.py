@@ -111,7 +111,7 @@ def test_un_dia_completo_por_http(web, caminos, monkeypatch):
     b = server.PANEL.almacen.listar(("pendiente",))[0]
     detalle = web.get(f"/panel/borradores/{b['id']}").text
     assert "no encontré errores" in detalle and "<b>a todos" not in detalle
-    assert "Terminó: revisar" in web.get("/panel/actividad").text and "Ver paso por paso" in web.get("/panel").text
+    assert "Terminó: revisar" in web.get("/panel/actividad").text and "El trabajo de hoy" in web.get("/panel/agentes").text
 
 
 def test_el_esquema_de_imagenes_es_el_de_chatgpt(web, caminos):
