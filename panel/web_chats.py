@@ -37,6 +37,11 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
     def aviso_de(request: Request):
         return AVISOS.get(request.query_params.get("ok", ""))
 
+    def cuantos(request: Request) -> int:
+        """Cuántos chats de la lista: se piden de 60 en 60."""
+        n = request.query_params.get("n", "")
+        return int(n) if n.isascii() and n.isdecimal() and len(n) < 5 else 60
+
     def numero(form, clave: str) -> int:
         v = str(form.get(clave, ""))
         if not v.isascii() or not v.isdecimal() or len(v) > 9:
@@ -45,13 +50,14 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
 
     @ruta("/panel/chats", ["GET"], equipo=True)
     async def chats_lista(request, sesion):
-        return pagina(ver.lista(sesion, request.query_params.get("q", "").strip()[:80], aviso_de(request), str(request.query_params.get("ver", ""))))
+        return pagina(ver.lista(sesion, request.query_params.get("q", "").strip()[:80], aviso_de(request), str(request.query_params.get("ver", "")), cuantos(request)))
 
     @ruta("/panel/chats/{id:int}", ["GET", "POST"], equipo=True)
     async def chat(request: Request, sesion, form=None):
         id = request.path_params["id"]
         if form is None:
-            return pagina(ver.chat(sesion, chats.chat(id), aviso_de(request)))
+            v = request.query_params
+            return pagina(ver.chat(sesion, chats.chat(id), aviso_de(request), v.get("q", "").strip()[:80], v.get("ver", "")))
         if form.get("que") == "descartar":
             chats.cerrar_propuesta(numero(form, "propuesta"), "descartada")
             return ir("/panel/chats", "descartado")
@@ -66,7 +72,7 @@ def registrar(sitio: Sitio, chats: Chats, escucha: Escucha, ver: VistasChats, ia
         """La lista de la izquierda como está ahora, si cambió. La pide conversa.js."""
         v = request.query_params
         elegido = int(v["elegido"]) if v.get("elegido", "").isascii() and v.get("elegido", "").isdecimal() and len(v["elegido"]) < 10 else None
-        html = str(ver.filas(v.get("ver", ""), elegido))
+        html = str(ver.filas(v.get("ver", ""), elegido, n=cuantos(request)))
         huella = hashlib.sha256(html.encode()).hexdigest()[:16]
         return JSONResponse({"huella": huella} | ({} if v.get("h") == huella else {"html": html}))
 

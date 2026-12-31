@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from datetime import timedelta
+from urllib.parse import urlencode
 
 from . import vistas_trabajo
 from .archivos import url
@@ -55,11 +56,11 @@ class VistasChats:
         letras = "".join(x[0] for x in re.findall(r"[^\W\d_]+", c["nombre"])[:2]).upper()
         return h("span", letras or icono("persona"), class_=f"cara t{c['id'] % 8}", aria_hidden="true")
 
-    def fila(self, c: dict, elegido: int | None = None) -> Html:
+    def fila(self, c: dict, elegido: int | None = None, sigue: str = "") -> Html:
         linea, nuevos = self._linea(c), c["nuevos"]
         return h("a", self._cara(c), h("b", c["titulo"]), h("time", self._cuando(c["cuando"])), h("p", self._vista_previa(c)),
                  nuevos > 0 and h("span", str(min(nuevos, 99)), class_="nuevos", title="Sin contestar"), linea and h("small", linea),
-                 href=f"/panel/chats/{c['id']}", class_="fila-chat" + (" con-nuevos" if nuevos else ""), aria_current="true" if c["id"] == elegido else None)
+                 href=f"/panel/chats/{c['id']}{sigue}", class_="fila-chat" + (" con-nuevos" if nuevos else ""), aria_current="true" if c["id"] == elegido else None)
 
     def _cuando(self, momento: str) -> str:
         d = desde_iso(momento).astimezone(self.c.tz)
@@ -92,12 +93,15 @@ class VistasChats:
 
     # -- la lista y las tres columnas ------------------------------------------------------
 
-    def filas(self, ver: str = "", elegido: int | None = None, q: str = "") -> Html:
-        cuales = self.c.recientes(q) if q else self.c.sin_responder()[::-1] if ver == "sin" else self.c.recientes(completos=ver == "completos")
+    def filas(self, ver: str = "", elegido: int | None = None, q: str = "", n: int = 60) -> Html:
+        n = max(60, min(n, 3000))
+        cuales = self.c.recientes(q, n) if q else self.c.sin_responder()[::-1] if ver == "sin" else self.c.recientes(limite=n, completos=ver == "completos")
+        sigue = f"?{urlencode({'q': q} if q else {'ver': ver})}" if q or ver else ""  # el filtro o lo que se buscó no se pierde al abrir un chat
+        mas = ver != "sin" and len(cuales) >= n and h("a", "Ver más chats", href=f"/panel/chats?{urlencode({'q': q, 'ver': ver, 'n': n + 60})}", class_="mas-chats boton")
         nada = {"sin": "Nadie espera respuesta.", "completos": "Todavía no hay chats completados."}.get(ver, "No hay chats abiertos.")
-        return h("div", (self.fila(c, elegido) for c in cuales) if cuales else h("p", f"Nada con «{q}»." if q else nada, class_="tenue"), class_="filas-chat")
+        return h("div", (self.fila(c, elegido, sigue) for c in cuales) if cuales else h("p", f"Nada con «{q}»." if q else nada, class_="tenue"), mas, class_="filas-chat")
 
-    def _buzon(self, sesion, q: str = "", elegido: int | None = None, ver: str = "") -> Html:
+    def _buzon(self, sesion, q: str = "", elegido: int | None = None, ver: str = "", n: int = 60) -> Html:
         """La lista de la izquierda, como en WhatsApp: lo último primero y cuántos mensajes hay sin contestar."""
         faltan = len(self.c.sin_responder())
         return h("div", h("h1", "Chats"), self.m.partes("chats", sesion),
@@ -106,9 +110,9 @@ class VistasChats:
                  h("p", f"Con «{q}». ", h("a", "Ver todos", href="/panel/chats"), class_="tenue") if q else
                  h("nav", (h("a", n, k == "sin" and faltan > 0 and h("b", faltan), href="/panel/chats" + (f"?ver={k}" if k else ""), aria_current="true" if k == ver else None)
                            for k, n in (("", "Todos"), ("sin", "Sin contestar"), ("completos", "Completados"))), class_="cuales", aria_label="Qué chats ver"),
-                 self.filas(ver, elegido, q), class_="buzon", data_lista=None if q else ver, data_elegido=elegido)
+                 self.filas(ver, elegido, q, n), class_="buzon", data_lista=None if q else ver, data_elegido=elegido, data_n=n)
 
-    def lista(self, sesion, q: str = "", aviso=None, ver: str = "") -> Html:
+    def lista(self, sesion, q: str = "", aviso=None, ver: str = "", n: int = 60) -> Html:
         ver = ver if ver in ("sin", "completos") else ""
         recientes, conectado = self.c.recientes(), self.c.conectado()
         aviso = aviso or self._problema(sesion)
@@ -123,7 +127,7 @@ class VistasChats:
         primeros = None if q or ver == "completos" else self.c.sin_responder() or recientes
         primero = self.c.chat(primeros[0]["id"]) if primeros else None
         return self.m.pagina(  # en la compu se ve de una vez el que más espera; en el celular, solo la lista
-            "chats", "Chats", self._buzon(sesion, q, primero and primero["id"], ver),
+            "chats", "Chats", self._buzon(sesion, q, primero and primero["id"], ver, n),
             self._conversacion(sesion, primero) if primero else h("div", vacio("Elegí un chat de la lista." if recientes or q or ver else "Todo al día.", dibujo="chats"), class_="conversa"),
             primero and self._al_lado(sesion, primero), sesion=sesion, aviso=aviso, clase="mesa", entera=True, guiones=("trabajo.js", "conversa.js", "papeles.js"))
 
@@ -271,8 +275,8 @@ class VistasChats:
                  (otras or viejos) and h("details", h("summary", "Lo demás que ha mandado"), otras and h("div", map(self._foto, otras), class_="muestras"),
                                          viejos and h("div", map(self._hoja, viejos), class_="papeles"), class_="mas"), class_="ficha-chat")
 
-    def chat(self, sesion, c: dict, aviso=None) -> Html:
-        return self.m.pagina("chats", c["titulo"], self._buzon(sesion, "", c["id"]), self._conversacion(sesion, c), self._al_lado(sesion, c),
+    def chat(self, sesion, c: dict, aviso=None, q: str = "", ver: str = "") -> Html:
+        return self.m.pagina("chats", c["titulo"], self._buzon(sesion, q, c["id"], ver if ver in ("sin", "completos") else ""), self._conversacion(sesion, c), self._al_lado(sesion, c),
                              sesion=sesion, aviso=aviso, clase="mesa un-chat", entera=True, guiones=("trabajo.js", "conversa.js", "papeles.js"))
 
     # -- lo aprendido ----------------------------------------------------------------------

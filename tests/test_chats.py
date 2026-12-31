@@ -754,3 +754,15 @@ def test_una_foto_sin_explicacion_dice_que_quiere(web, vivos, monkeypatch):
         assert r["pedido"]["accion"] == "transcribir" and list(r["que"].values()) == ["curriculum"] and next(iter(r["que"])).startswith("/panel/chats/foto/")
     assert len(mirada) == 1 and mirada[0] < 100_000 and dichos == ["Cliente: [mandó la hoja de currículum llena a mano]"]  # se mira una vez, y la copia chica
 
+
+
+def test_la_lista_guarda_el_filtro_y_deja_ver_mas_chats(chats):
+    from panel.vistas_chats import VistasChats
+    for i in range(130):
+        chats.recibir(llega(f"m{i}", i + 1, f"5040000{i:04}"))
+    v = VistasChats.__new__(VistasChats)
+    v.c, v.m = chats, type("M", (), {"dia": lambda self, d: "hoy"})()
+    filas = lambda **k: str(v.filas(**k))  # noqa: E731
+    assert filas().count('class="fila-chat') == 60 and "Ver más chats" in filas()
+    assert filas(n=180).count('class="fila-chat') == 130 and "Ver más chats" not in filas(n=180)
+    assert "/panel/chats/1?ver=sin" in filas(ver="sin") and "?q=Cliente" in filas(q="Cliente") and '/panel/chats/1"' in filas()

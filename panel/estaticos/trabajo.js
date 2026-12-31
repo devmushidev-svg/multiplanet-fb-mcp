@@ -1,7 +1,9 @@
 // «Lo que pidió»: lee la conversación, dice qué hay que hacer y deja cada opción a un toque, con las fotos y los datos ya puestos.
-const t = document.getElementById("trabajo");
-if (t) {
-  const $ = (id) => document.getElementById(id), { dejar, entender } = await import(t.dataset.hoja);
+// Al pasar de un chat a otro la página no se recarga: `fin` avisa que ese chat ya se cerró y que todo lo suyo se suelta.
+const iniciar = async (fin) => {
+  const t = document.getElementById("trabajo"); if (!t) return;
+  const $ = (id) => document.getElementById(id), { dejar, entender } = await import(t.dataset.hoja); if (fin.aborted) return;
+  const oir = (tipo, hacer) => document.addEventListener(tipo, hacer, { signal: fin });
   const casillas = () => [...document.querySelectorAll(".escoge")], puestas = () => [...new Set(casillas().filter((x) => x.checked).map((x) => x.value))];
   const mias = [], misPdf = [], docs = () => (t.dataset.docs || "").split(",").filter(Boolean), dice = $("dice"); // en el mostrador: las fotos de esta compu y lo que dice el cliente
   let que = JSON.parse(t.dataset.que || "{}"), lee = t.dataset.lee ? JSON.parse(t.dataset.lee) : null, dicho = t.dataset.dicho || "", pedido = {};
@@ -51,15 +53,15 @@ if (t) {
         papel && `papel ${papel}`, r.color === "Blanco y negro" && "blanco y negro"].filter(Boolean).join(", ")); if (cada) q.set("cada", cada);
     }
     if (cual === "topper") { q.set("nombre", $("t-nombre").value.trim()); q.set("edad", $("t-edad").value.trim()); if (sola) q.set("espera", "1"); }
-    if (cual === "texto") { q.set("dicho", dicho.slice(-1500)); q.set("que", JSON.stringify(que)); if (!dice) q.set("chat", location.pathname.split("/").pop()); }
-    meter(`/panel/${cual}?al-lado=1#${q}`, cual);
+    if (cual === "texto") { q.set("dicho", dicho.slice(-1500)); q.set("que", JSON.stringify(que)); if (!dice) q.set("chat", $("t-guardar").elements.chat?.value || ""); }
+    if (!fin.aborted) meter(`/panel/${cual}?al-lado=1#${q}`, cual);
   };
   t.addEventListener("click", (e) => {
     const a = e.target.closest("[data-ir]"), hoja = e.target.closest("a.doc[data-ver]"); if (e.ctrlKey || e.metaKey) return;
     if (a) { e.preventDefault(); abrir(a.dataset.ir); } else if (hoja) verHoja(e, hoja);
   });
   const verHoja = (e, x) => { e.preventDefault(); meter(`${x.getAttribute("href")}&al-lado=1`, x.dataset.ver); };
-  document.addEventListener("click", (e) => { const x = e.target.closest("a.doc[data-ver]"); if (x && !t.contains(x) && !e.ctrlKey && !e.metaKey) verHoja(e, x); });
+  oir("click", (e) => { const x = e.target.closest("a.doc[data-ver]"); if (x && !t.contains(x) && !e.ctrlKey && !e.metaKey) verHoja(e, x); });
   $("t-cerrar").addEventListener("click", cerrar); $("t-otras").addEventListener("click", async () => {
     const m = marco.querySelector("iframe"); if (abierta !== "texto" || dice) return abrir(abierta); // al documento se le suma; lo que ya lleva no se pierde
     m.contentWindow.postMessage({ sumar: porSumar(), que }, location.origin); dentro = new Set(puestas()); mostrar();
@@ -79,7 +81,7 @@ if (t) {
       const f = new FormData(); f.set("csrf", t.dataset.csrf); f.set("que", "pedido"); f.set("texto", dicho);
       const x = await fetch(t.dataset.leer, { method: "POST", body: dice ? f : new URLSearchParams({ csrf: t.dataset.csrf }) }), d = await x.json(); if (x.ok && de === dicho) { lee = d.pedido; que = { ...que, ...d.que }; }
     } catch { /* sin IA quedan las reglas y las opciones */ }
-    delete t.dataset.leyendo; mostrar();
+    if (fin.aborted) return; delete t.dataset.leyendo; mostrar();
   };
 
   // al imprimir, de una vez se puede cerrar el chat
@@ -88,18 +90,18 @@ if (t) {
     const d = Object.assign(document.createElement("dialog"), { className: "ya-impreso" }), boton = (t, clase, hacer) => { const b = Object.assign(document.createElement("button"), { type: "button", textContent: t, className: clase }); b.onclick = () => { d.close(); d.remove(); hacer?.(); }; return b; };
     d.append(Object.assign(document.createElement("h2"), { textContent: "¿Ya quedó este trabajo?" }), Object.assign(document.createElement("p"), { textContent: "Si lo completás, sale de la lista. Vuelve solo si el cliente escribe." }), boton("Marcar chat como completo", "principal", () => f.requestSubmit()), boton("Todavía no", ""));
     d.addEventListener("close", () => d.remove()); document.body.append(d); d.showModal();
-  });
+  }, { signal: fin });
 
   // la foto en grande, aquí mismo
-  document.addEventListener("click", (e) => {
+  oir("click", (e) => {
     const a = e.target.closest(".foto-chat a"); if (!a || e.ctrlKey || e.metaKey) return; e.preventDefault();
     const d = Object.assign(document.createElement("dialog"), { className: "en-grande" }); d.append(Object.assign(new Image(), { src: a.href, alt: "Foto del chat" })); d.addEventListener("click", () => d.close()); d.addEventListener("close", () => d.remove()); document.body.append(d); d.showModal();
   });
 
   // la misma foto sale en la conversación y al lado: se marcan juntas
   const album = () => { for (const b of document.querySelectorAll(".todas")) { const x = [...b.closest("li").querySelectorAll(".escoge")]; b.textContent = x.every((y) => y.checked) ? "Quitar todas" : `Escoger las ${x.length}`; } };
-  document.addEventListener("change", (e) => { if (!e.target.matches(".escoge")) return; for (const x of casillas()) if (x.value === e.target.value) x.checked = e.target.checked; if (!e.target.checked) dentro.delete(e.target.value); album(); mostrar(); });
-  document.addEventListener("click", (e) => {
+  oir("change", (e) => { if (!e.target.matches(".escoge")) return; for (const x of casillas()) if (x.value === e.target.value) x.checked = e.target.checked; if (!e.target.checked) dentro.delete(e.target.value); album(); mostrar(); });
+  oir("click", (e) => {
     const b = e.target.closest(".todas"); if (!b) return; const v = [...b.closest("li").querySelectorAll(".escoge")].map((x) => x.value), si = !v.every((y) => puestas().includes(y));
     for (const x of casillas()) if (v.includes(x.value)) x.checked = si; album(); mostrar();
   });
@@ -113,16 +115,18 @@ if (t) {
       $("mias").replaceChildren(...mias.map((a, i) => { const b = Object.assign(document.createElement("button"), { type: "button", className: "mini" }), m = Object.assign(new Image(), { src: URL.createObjectURL(a), alt: "" }); b.setAttribute("aria-label", "Quitar esta foto"); b.title = "Quitar"; b.append(m); b.onclick = () => { mias.splice(i, 1); recibir([]); }; return b; }), ...misPdf.map((a, i) => { const b = Object.assign(document.createElement("button"), { type: "button", className: "mini de-pdf", textContent: "PDF", title: `Quitar ${a.name}` }); b.onclick = () => { misPdf.splice(i, 1); recibir([]); }; return b; })); mostrar();
     };
     $("archivos").addEventListener("change", (e) => { recibir([...e.target.files]); e.target.value = ""; });
-    document.addEventListener("paste", (e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); recibir(f); } });
+    oir("paste", (e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); recibir(f); } });
     addEventListener("dragover", (e) => e.preventDefault()); addEventListener("drop", (e) => { e.preventDefault(); recibir([...(e.dataTransfer?.files || [])]); });
   }
   // llegó o salió algo: se conservan las fotos escogidas, se suman las nuevas y se vuelve a leer lo que pidió
-  let antes = puestas(), vistas = new Set(casillas().map((x) => x.value)), suyos = null; document.addEventListener("change", () => { antes = puestas(); });
-  document.addEventListener("chat:nuevo", ({ detail: d }) => {
+  let antes = puestas(), vistas = new Set(casillas().map((x) => x.value)), suyos = null; oir("change", () => { antes = puestas(); });
+  oir("chat:nuevo", ({ detail: d }) => {
     for (const x of casillas()) x.checked = antes.includes(x.value) || (d.fotos.includes(x.value) && !vistas.has(x.value)); for (const x of casillas()) vistas.add(x.value); antes = puestas(); album(); t.dataset.docs = d.docs.join();
     const mas = suyos !== null && d.del_cliente > suyos; suyos = d.del_cliente; if (mas) { dicho = d.dicho; t.dataset.leer ||= t.dataset.leerSiempre || ""; leer(); } else mostrar();
   });
-  if (lee || dice) mostrar(); else await leer();
+  if (lee || dice) mostrar(); else await leer(); if (fin.aborted) return;
   // en la compu, lo que pidió ya sale abierto al lado del chat
   if (!dice && t.dataset.leer && !abierta && cualDe(pedido.accion) && (puestas().length || (docs().length && pedido.accion === "imprimir")) && matchMedia("(min-width: 900px)").matches) abrir(cualDe(pedido.accion), true);
-}
+};
+let abierto; const empezar = () => { abierto?.abort(); abierto = new AbortController(); iniciar(abierto.signal); };
+empezar(); document.addEventListener("mesa:cambio", empezar);
